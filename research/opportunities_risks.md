@@ -1,6 +1,5 @@
 # Olive Opportunities and Risks
 
-**Prepared:** 28 November 2026  
 **Scope:** Germany-only clothing and accessory discovery MVP  
 **Sources:** [Olive.md](./Olive.md) and [sector_research.md](./sector_research.md)
 
