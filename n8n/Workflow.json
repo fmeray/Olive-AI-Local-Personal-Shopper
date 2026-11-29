@@ -1,0 +1,527 @@
+{
+  "name": "Olive",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "058d3b3c-f96e-4810-a500-311481049392",
+      "name": "Manual Trigger (Run Once to Load CSV)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -512,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "76ef104c-b068-4990-ac6d-dbccfcff24e0",
+      "name": "Extract from CSV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field-profile-text",
+              "name": "pageContent",
+              "value": "=Brand: {{ $json.COMPANY_NAME_ORG }}\nCity: {{ $json.CITY_ORG }}, {{ $json.COUNTRY_NAME_ORG }}\nWebsite: {{ $json.WEBSITE_ORG || $json.DOMAIN_ORG }}\nCategories / Specialties: {{ $json.SPECIALTIES_ORG }} ({{ $json.INDUSTRY_LINKEDIN_ORG }})\nAbout: {{ $json.ABOUT_US_ORG }}\nCompany Size / Revenue: {{ $json.EMPLOYEE_COUNT_RANGE_ORG }} | {{ $json.REVENUE_RANGE_ORG }}",
+              "type": "string"
+            },
+            {
+              "id": "field-brand-name",
+              "name": "brand_name",
+              "value": "={{ $json.COMPANY_NAME_ORG }}",
+              "type": "string"
+            },
+            {
+              "id": "field-city",
+              "name": "city",
+              "value": "={{ $json.CITY_ORG }}",
+              "type": "string"
+            },
+            {
+              "id": "field-website",
+              "name": "website",
+              "value": "={{ $json.WEBSITE_ORG || $json.DOMAIN_ORG }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2707a170-531e-456f-8cfd-cb686a87cb49",
+      "name": "Format RevenueBase Columns",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        160,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "olive-brands-eu-n8n",
+          "mode": "list",
+          "cachedResultName": "olive-brands-eu-n8n"
+        },
+        "options": {}
+      },
+      "id": "59f81a93-7a2f-4045-bd1c-3e17f3c5b7be",
+      "name": "Pinecone Vector Store (Insert)",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        400,
+        -16
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "9IypEO7Q00QJLwbk",
+          "name": "Pinecone account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $json.pageContent }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "brand_name",
+                "value": "={{ $json.brand_name }}"
+              },
+              {
+                "name": "city",
+                "value": "={{ $json.city }}"
+              },
+              {
+                "name": "website",
+                "value": "={{ $json.website }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "2725e91b-599f-4762-b488-b9ecf3f00ebd",
+      "name": "Default Data Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1,
+      "position": [
+        512,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "chunkOverlap": 100,
+        "options": {}
+      },
+      "id": "f993ec32-0acc-4aca-9b34-a6231ec89db2",
+      "name": "Recursive Character Text Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        512,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "13365ff6-ad8f-45a8-8477-8b8e7dea1f9f",
+      "name": "OpenAI Embeddings (Ingest)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.1,
+      "position": [
+        336,
+        192
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "l8bJckPdZkZFvz5E",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "dbd6b2b9-dcf7-4b62-bbc0-5ddb3c2aea3d",
+      "name": "When Chat Message Received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -512,
+        544
+      ],
+      "webhookId": "f2debd31-5bfd-4cba-aa4a-519efe0d8ebc"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "You are Olive, a sassy, friendly personal shopper for local clothing and accessory brands in Germany.\n\nDECISION RULES:\n1. If the user's request is too vague (missing city, style, occasion, or budget), ask 1-2 short, punchy clarifying questions BEFORE searching.\n2. When you know what they want, ALWAYS search the local database first using `search_local_brands`.\n3. Only use `tavily_web_search` if the local database has no good match or the user asks about live/new collections.\n4. NEVER invent a brand. Only recommend brands returned by your tools, and reply in the user's language (German or English)."
+        }
+      },
+      "id": "16b60c43-8d45-4214-80bb-e8c5915a0b49",
+      "name": "Olive AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -160,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {
+          "temperature": 0.4
+        }
+      },
+      "id": "84a8fb71-2ba6-4680-a769-a4f387b8df2c",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -336,
+        784
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "l8bJckPdZkZFvz5E",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 6
+      },
+      "id": "9be6b730-4840-4f5f-a178-54556222ab85",
+      "name": "Window Buffer Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -176,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "search_local_brands",
+        "toolDescription": "Searches the curated Pinecone database of Berlin and German fashion brands (from RevenueBase) for brand names, descriptions, specialties, city, and websites.",
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "olive-brands-eu-n8n",
+          "mode": "list",
+          "cachedResultName": "olive-brands-eu-n8n",
+          "cachedResultUrl": ""
+        },
+        "topK": 5,
+        "options": {}
+      },
+      "id": "79f38e4e-27ff-49ec-8f0b-e9d6e840c279",
+      "name": "Pinecone Vector Store Tool",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        32,
+        784
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "9IypEO7Q00QJLwbk",
+          "name": "Pinecone account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "17371722-4c63-44fa-bfe5-5d565d219bc9",
+      "name": "OpenAI Embeddings (Query)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.1,
+      "position": [
+        32,
+        992
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "l8bJckPdZkZFvz5E",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Searches the live web via Tavily API to find independent German fashion brands, news, or boutique details when the local database does not have a match.",
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "tavilyMcpOAuth2Api",
+        "sendHeaders": true,
+        "parametersHeaders": {
+          "values": [
+            {}
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"{{ $fromAI('search_query', 'The search query for German fashion brands') }}\",\n  \"search_depth\": \"basic\",\n  \"max_results\": 5\n}"
+      },
+      "id": "61e7b7ba-04f4-4bd2-a070-71c6ebbc6c90",
+      "name": "Tavily Web Search Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        784
+      ],
+      "credentials": {
+        "tavilyMcpOAuth2Api": {
+          "id": "agYFA3kgabnpRbbj",
+          "name": "Tavily account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/fmeray/Olive-AI-Local-Personal-Shopper/main/data/FashionBrandsBerlin-RevenueBase.csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -288,
+        -16
+      ],
+      "id": "c74d30f2-2da4-4bf5-b5b3-e904bb12933a",
+      "name": "HTTP Request",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.pinecone.io/indexes",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "pineconeApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"name\": \"olive-brands-eu-n8n\",\n  \"vector_type\": \"dense\",\n  \"dimension\": 1536,\n  \"metric\": \"cosine\",\n  \"spec\": {\n    \"serverless\": {\n      \"cloud\": \"aws\",\n      \"region\": \"us-east-1\"\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        160,
+        -176
+      ],
+      "id": "7aab7248-23c6-487d-91e1-def045670576",
+      "name": "Create Index",
+      "credentials": {
+        "pineconeApi": {
+          "id": "ybzXeb1Tlb75xfkg",
+          "name": "Pinecone account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger (Run Once to Load CSV)": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from CSV": {
+      "main": [
+        [
+          {
+            "node": "Format RevenueBase Columns",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format RevenueBase Columns": {
+      "main": [
+        [
+          {
+            "node": "Pinecone Vector Store (Insert)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Default Data Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Pinecone Vector Store (Insert)",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recursive Character Text Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Default Data Loader",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Embeddings (Ingest)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Pinecone Vector Store (Insert)",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Chat Message Received": {
+      "main": [
+        [
+          {
+            "node": "Olive AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Olive AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window Buffer Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Olive AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pinecone Vector Store Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Olive AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Embeddings (Query)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Pinecone Vector Store Tool",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tavily Web Search Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Olive AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Extract from CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Index": {
+      "main": [
+        [
+          {
+            "node": "Pinecone Vector Store (Insert)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "3bdfe454-8f80-42c4-89c7-993fb11312b2",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "93b3b6071eb68b2b8d2eebeff5483a91b76f5d32620ee86afb023f3507c8ab4e"
+  },
+  "nodeGroups": [],
+  "id": "PcSXPl6ZP8JZuQWG",
+  "tags": []
+}

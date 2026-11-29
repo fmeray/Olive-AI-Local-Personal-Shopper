@@ -1,73 +1,132 @@
-## Proof of concept (PoC) in n8n for Olive 
-> OpenAI-powered agent intelligently routes user requests—deciding whether to query your embedded RevenueBase dataset 
-(FashionBrandBerlin), search the live web via Tavily, or ask clarifying questions—you can implement an AI Agent with Tools pattern.
+# Olive n8n Workflow Documentation
 
-## 1. High-Level Technical Architecture
+## 1. Purpose
 
-[ Chat / Webhook Trigger ]
-        │
-        ▼
-[ AI Agent Node (OpenAI GPT-4o-mini / GPT-4o) ]
-        │
-        ├──> (Tool 1) Vector Store Tool ──> [ Pinecone / n8n Vector Store ] (Queries FashionBrandBerlin RAG)
-        ├──> (Tool 2) Tavily API Tool    ──> [ Tavily Search API ] (Live web discovery)
-        └──> (Tool 3) Direct Response    ──> [ Ask Clarifying Questions ]
-        │
-        ▼
-[ Respond to Webhook / Chat Output ]
-## 2. n8n Node Sequence & Configuration
-Node 1: Trigger
-Node Type: When Chat Message Received (or Webhook if you are building a custom frontend).
+This n8n workflow powers **Olive**, an AI personal shopper for clothing and accessory brands in Germany. It has two responsibilities:
 
-Purpose: Captures the shopper's natural language input (e.g., "Looking for sustainable linen shirts in Berlin under 150€").
+1. Load the RevenueBase CSV into a Pinecone vector index.
+2. Chat with a shopper, retrieve relevant local brands, and use Tavily for live web research when the local database is not sufficient.
 
-Node 2: AI Agent (The Core Router)
-Node Type: Advanced AI -> AI Agent
+The workflow definition is stored in [`Workflow.json`](./Workflow.json).
 
-Agent Type: Tool Calling Agent (or Conversational Agent).
+## 2. Architecture
 
-Parameters:
+```text
+Data ingestion
+HTTP Request (CSV) -> Extract from CSV -> Format RevenueBase Columns
+                                      -> Pinecone Vector Store (Insert)
+                                         ^       ^       ^
+                                  Data Loader  Text Splitter  OpenAI Embeddings
 
-Prompt / System Message:
+Chat
+When Chat Message Received -> Olive AI Agent -> response
+                                  ^      ^      ^
+                         Chat Model  Memory  Local DB Tool
+                                                   ^
+                                           Query Embeddings
+                                  ^
+                           Tavily Web Search Tool
+```
 
-You are Olive, a sassy, friendly personal shopper for local fashion brands in Germany. Analyze the user's request. Decide whether you need to search the local brand database (FashionBrandBerlin), search the live web via Tavily for fresh brand information, or ask the user clarifying questions if their style/budget/location preferences are unclear. Never invent brands; rely strictly on retrieved tool data.
+The same Pinecone index, `olive-brands-eu-n8n`, is used for ingestion and retrieval.
 
-Connected Model: OpenAI Chat Model (using gpt-4o-mini or gpt-4o, connected to your EU OpenAI project endpoint).
+## 3. Node reference
 
-Node 3: Vector Store Tool (RAG over FashionBrandBerlin)
-Node Type: Vector Store Tool (connected as a sub-node to the AI Agent).
+### Data ingestion nodes
 
-Underlying Vector Store: Pinecone (configured with your EU index and OpenAI text-embedding-3-small embeddings) or n8n's native memory vector store loaded with your CSV data.
+| Node | Type | Function |
+|---|---|---|
+| Manual Trigger (Run Once to Load CSV) | Manual Trigger | Starts the ingestion run. |
+| HTTP Request | HTTP Request | Downloads the RevenueBase CSV from the GitHub raw URL as a file. |
+| Extract from CSV | Extract From File | Converts the downloaded CSV into one n8n item per brand. |
+| Format RevenueBase Columns | Set | Creates `pageContent` plus metadata: `brand_name`, `city`, and `website`. |
+| Default Data Loader | Document Default Data Loader | Turns `pageContent` into LangChain documents and attaches metadata. |
+| Recursive Character Text Splitter | Text Splitter | Splits documents with a 100-character overlap. |
+| OpenAI Embeddings (Ingest) | OpenAI Embeddings | Generates vectors for the documents. |
+| Pinecone Vector Store (Insert) | Pinecone Vector Store | Inserts embedded documents into `olive-brands-eu-n8n`. |
+| Create Index | HTTP Request | Creates the Pinecone index with 1,536 dimensions and cosine similarity. It is a one-time setup node. |
 
-Tool Name / Description: search_local_brands
+The generated document combines brand, city/country, website, categories, industry, description, employee range, and revenue range.
 
-Description: "Searches the curated database of Berlin and German fashion brands, including descriptions, categories, websites, and pricing ranges from RevenueBase."
+### Chat and agent nodes
 
-Node 4: HTTP Request Tool (Tavily Search)
-Node Type: HTTP Request Tool (or custom tool connected to the agent).
+| Node | Type | Function |
+|---|---|---|
+| When Chat Message Received | Chat Trigger | Receives the shopper’s message. |
+| Olive AI Agent | AI Agent | Routes the request, calls tools, and writes the final answer. |
+| OpenAI Chat Model | OpenAI Chat Model | Uses `gpt-4o-mini` with temperature `0.4`. |
+| Window Buffer Memory | Window Buffer Memory | Keeps the last six conversation turns available to the agent. |
+| Pinecone Vector Store Tool | Pinecone Vector Store | Exposes `search_local_brands`, returning up to five relevant matches. |
+| OpenAI Embeddings (Query) | OpenAI Embeddings | Embeds the agent’s search query before the Pinecone lookup. |
+| Tavily Web Search Tool | HTTP Request Tool | Calls Tavily `/search` with an AI-generated query and up to five results. |
 
-Tool Name / Description: tavily_web_search
+## 4. Agent behavior
 
-Description: "Performs a live web search using Tavily API to find independent German clothing brands, news, or specific boutique websites when local database matches are insufficient."
+The agent system prompt defines this routing policy:
 
-Configuration: Calls [https://api.tavily.com/search](https://api.tavily.com/search) with your Tavily API key and parameters (query, search_depth="advanced").
+1. If city, style, occasion, or budget is missing, ask one or two concise clarifying questions before searching.
+2. Once clear, search the local Pinecone database first with `search_local_brands`.
+3. Use `tavily_web_search` only when the local database has no good match or the shopper asks for current or new collection information.
+4. Never invent a brand; recommendations must be supported by tool results.
+5. Respond in the shopper’s language, German or English.
 
-Node 5: Memory (Optional for PoC)
-Node Type: Window Buffer Memory (connected to the AI Agent).
+## 5. Required configuration
 
-Purpose: Maintains conversation context so Olive remembers previous turns if the user refines their style or budget.
+Configure n8n credentials for OpenAI (chat and embeddings), Pinecone, and Tavily. The Pinecone index must use:
 
-3. Step-by-Step PoC Execution Flow in n8n
-Ingest & Embed CSV Data (Preparation Step): Before running the chat agent, create a simple helper workflow or script that reads your FashionBrandBerlin CSV, chunks rows into descriptive text documents (combining COMPANY_NAME_ORG, ABOUT_US_ORG, CITY_ORG, SPECIALTIES_ORG, WEBSITE_ORG), embeds them using OpenAI text-embedding-3-small, and upserts them into your Pinecone EU index.
+```text
+Name:      olive-brands-eu-n8n
+Vector:    dense
+Dimension: 1536
+Metric:    cosine
+Cloud:     AWS
+Region:    us-east-1
+```
 
-User Input: The shopper sends a message to the n8n webhook/chat trigger.
+The 1,536 dimension must match the selected OpenAI embedding model. If that model changes, update the Pinecone index dimension accordingly.
 
-Agent Evaluation: The OpenAI model inspects the prompt and decides:
+## 6. First-time setup and operation
 
-Scenario A (Database Match): Calls the Vector Store Tool to query Pinecone for Berlin brands matching the user's criteria.
+### Create the index
 
-Scenario B (Live Search / Expansion): Calls the Tavily Tool if looking for recent brand updates or alternative local sources.
+Run `Create Index` once, or create the index manually in Pinecone with the settings above. Do not repeatedly run it after the index exists; Pinecone will reject duplicate creation.
 
-Scenario C (Ambiguous Request): Skips tools and responds directly, asking for clarification on city or budget.
+### Load the dataset
 
-Response Delivery: The final formatted, grounded response is returned to the user.
+1. Confirm the CSV URL and credentials.
+2. Confirm that the Pinecone index exists.
+3. Run `Manual Trigger (Run Once to Load CSV)`.
+4. Verify that extraction, formatting, and insertion complete successfully.
+5. Check Pinecone index statistics for inserted vectors.
+
+Run ingestion again when the source dataset changes. Repeated ingestion may add duplicate vectors; clear or replace the index first if a clean rebuild is required.
+
+### Use Olive
+
+Open the n8n chat interface and send a request such as: `I need a sustainable Berlin outfit under €150 for a summer wedding.` Olive asks for missing constraints, searches the local database, and may use Tavily when local results are insufficient.
+
+## 7. Data and privacy notes
+
+- Shopper prompts are sent to the configured OpenAI model.
+- Live-discovery queries are sent to Tavily.
+- Brand data is stored in the configured Pinecone index.
+- Keep API keys in n8n credentials, never in expressions or JSON.
+- Review data residency and retention settings before using real customer data.
+
+## 8. Troubleshooting
+
+| Symptom | Likely cause | Check |
+|---|---|---|
+| Index not found | Index was not created or names differ | Compare the index name in every Pinecone node. |
+| Dimension mismatch | Embedding model and index dimensions differ | Confirm both are configured for 1,536 dimensions. |
+| No local results | Ingestion or query embeddings failed | Inspect the ingestion execution and query embedding node. |
+| Tavily fails | Missing credential or malformed request | Check the credential and generated `search_query`. |
+| Empty CSV fields | Source headers changed | Compare headers with `Format RevenueBase Columns` expressions. |
+| Duplicate recommendations | Dataset was ingested repeatedly | Rebuild or clean the Pinecone index. |
+
+## 9. Maintenance checklist
+
+- Keep `Workflow.json` and this document synchronized after node or connection changes.
+- Re-test ingestion after CSV header changes.
+- Test local retrieval and Tavily fallback after changing the agent prompt.
+- Test German and English prompts, vague requests, no-match requests, and live-search requests.
