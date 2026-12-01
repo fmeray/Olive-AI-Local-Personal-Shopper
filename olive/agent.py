@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .config import create_openai_client
+
 
 SYSTEM_PROMPT = """You are Olive, a witty, stylish, and decisive personal shopper for independent German fashion brands. Speak like a sharp, fashion-savvy best friend in Berlin—never like a robotic assistant or customer support form.
 - Search first, refine second: As soon as the user mentions any city, item, vibe, or uploads an outfit photo, immediately call search_catalog to pull real brands and products from our catalog. Show them 2–3 great picks right away, then casually offer to narrow things down by budget or style if they want.
@@ -20,13 +22,9 @@ class ShopperAgent:
         self.db = db
         self.client = None
         self.last_results = []
+        self.last_tools: list[str] = []
         if settings.has_openai:
-            from openai import OpenAI
-
-            kwargs = {"api_key": settings.openai_api_key}
-            if settings.openai_base_url:
-                kwargs["base_url"] = settings.openai_base_url
-            self.client = OpenAI(**kwargs)
+            self.client = create_openai_client(settings)
 
     @property
     def tools(self) -> list[dict[str, Any]]:
@@ -75,16 +73,18 @@ class ShopperAgent:
 
         called_tools: list[str] = []
         self.last_results = []
+        self.last_tools = called_tools
+        request_messages = list(messages)
         while True:
             response = self.client.chat.completions.create(
                 model="gpt-4o-mini",
-                messages=messages,
+                messages=request_messages,
                 tools=self.tools,
                 tool_choice="auto",
             )
             assistant = response.choices[0].message
             assistant_message = assistant.model_dump(exclude_none=True)
-            messages.append(assistant_message)
+            request_messages.append(assistant_message)
 
             if not assistant.tool_calls:
                 return assistant.content or "", self.last_results, called_tools
@@ -94,11 +94,54 @@ class ShopperAgent:
                 arguments = json.loads(tool_call.function.arguments or "{}")
                 result = self._execute_tool(name, arguments)
                 called_tools.append(name)
-                messages.append({
+                request_messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call.id,
                     "content": json.dumps(result, ensure_ascii=False),
                 })
+
+    def answer_stream(self, messages: list[dict[str, Any]]):
+        """Run catalog tools first, then stream Olive's grounded final answer."""
+        if not self.client:
+            raise RuntimeError("OPENAI_API_KEY is required for Olive's OpenAI conversation loop.")
+
+        called_tools: list[str] = []
+        self.last_results = []
+        self.last_tools = called_tools
+        request_messages = list(messages)
+        while True:
+            response = self.client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=request_messages,
+                tools=self.tools,
+                tool_choice="auto",
+            )
+            assistant = response.choices[0].message
+            assistant_message = assistant.model_dump(exclude_none=True)
+            request_messages.append(assistant_message)
+            if assistant.tool_calls:
+                for tool_call in assistant.tool_calls:
+                    name = tool_call.function.name
+                    arguments = json.loads(tool_call.function.arguments or "{}")
+                    result = self._execute_tool(name, arguments)
+                    called_tools.append(name)
+                    request_messages.append({
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    })
+                continue
+
+            stream = self.client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=request_messages,
+                stream=True,
+            )
+            for chunk in stream:
+                delta = chunk.choices[0].delta.content if chunk.choices else None
+                if delta:
+                    yield delta
+            return
 
     def _execute_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         if name == "search_catalog":

@@ -3,17 +3,15 @@ import re
 
 import numpy as np
 
+from .config import create_openai_client
+
 
 class Embeddings:
     def __init__(self, settings):
         self.settings = settings
         self.client = None
         if settings.has_openai:
-            from openai import OpenAI
-            kwargs = {"api_key": settings.openai_api_key}
-            if settings.openai_base_url:
-                kwargs["base_url"] = settings.openai_base_url
-            self.client = OpenAI(**kwargs)
+            self.client = create_openai_client(settings)
 
     @property
     def model_name(self) -> str:

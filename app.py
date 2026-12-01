@@ -54,6 +54,10 @@ def _initialise_session() -> None:
         ]
     if "last_results" not in st.session_state:
         st.session_state.last_results = []
+    st.session_state.setdefault("recently_viewed", [])
+    st.session_state.setdefault("feedback", {})
+    # Remove this key from sessions created by the former quick-filter UI.
+    st.session_state.pop("style_filters", None)
 
     # Older app runs could render and persist the same assistant response twice.
     # Clean those duplicate turns once when the session is restored.
@@ -77,9 +81,9 @@ def _render_image_content(content: list[dict]) -> None:
             st.image(base64.b64decode(url.split(",", 1)[1]), width=240, alt="Uploaded outfit")
 
 
-def _render_messages(container) -> None:
+def _render_messages(container, db: LocalDB) -> None:
     with container:
-        for message in st.session_state.messages:
+        for index, message in enumerate(st.session_state.messages):
             if message.get("role") not in {"user", "assistant"}:
                 continue
             content = message.get("content", "")
@@ -96,6 +100,58 @@ def _render_messages(container) -> None:
                     if text:
                         st.markdown(text)
                     _render_image_content(content)
+                if message["role"] == "assistant" and index > 0:
+                    rating = st.feedback("thumbs", key=f"feedback-{index}")
+                    if rating is not None and rating != st.session_state.feedback.get(str(index)):
+                        st.session_state.feedback[str(index)] = rating
+                        db.record_feedback("streamlit-session", str(index), rating)
+
+
+@st.dialog("Piece details", width="large")
+def product_detail(item) -> None:
+    title = _item_value(item, "product_name") or _item_value(item, "brand_name", "Olive pick")
+    brand = _item_value(item, "brand_name", "Independent label")
+    image_url = _item_visual(item)
+    if image_url:
+        st.image(image_url, width="stretch", alt=f"{title} product image")
+    st.badge(brand, icon=":material/verified:", color="green")
+    st.subheader(title, divider=False)
+    st.markdown(f"**{_catalog_price(item)}**")
+    description = _item_value(item, "description") or _item_value(item, "categories")
+    if description:
+        st.write(description)
+    city = _item_value(item, "city")
+    if city:
+        st.caption(f":material/location_on: {city} · independent German label")
+    shop_url = _item_value(item, "product_url") or _item_value(item, "website")
+    if shop_url:
+        st.link_button("Shop this piece ↗", shop_url, width="stretch")
+
+
+def _remember_recent(item) -> None:
+    item_data = item.to_dict() if hasattr(item, "to_dict") else dict(item)
+    item_id = item_data.get("id") or item_data.get("product_url") or item_data.get("brand_name")
+    recent = [entry for entry in st.session_state.recently_viewed if entry.get("id") != item_id]
+    recent.insert(0, item_data)
+    st.session_state.recently_viewed = recent[:8]
+
+
+def _render_recently_viewed() -> None:
+    recent = st.session_state.recently_viewed
+    if not recent:
+        return
+    st.caption("Recently viewed")
+    labels = [item.get("product_name") or item.get("brand_name", "Olive pick") for item in recent]
+    choice_label = st.pills(
+        "Recently viewed pieces",
+        labels,
+        selection_mode="single",
+        key="recent_choice",
+        label_visibility="collapsed",
+    )
+    if choice_label:
+        choice = recent[labels.index(choice_label)]
+        product_detail(choice)
 
 
 def _catalog_price(item) -> str:
@@ -189,6 +245,63 @@ def _one_line(value: str, limit: int = 92) -> str:
     return text if len(text) <= limit else f"{text[: limit - 1].rstrip()}…"
 
 
+def _build_user_content(text: str, uploaded_files) -> str | list[dict]:
+    """Convert chat text and attachments into the OpenAI message format."""
+    if not uploaded_files:
+        return text
+
+    parts: list[dict] = [{"type": "text", "text": text}]
+    for uploaded in uploaded_files:
+        encoded = base64.b64encode(uploaded.getvalue()).decode("ascii")
+        parts.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:{uploaded.type};base64,{encoded}"},
+        })
+    return parts
+
+
+def _render_submitted_user_message(container, text: str, uploaded_files) -> None:
+    with container:
+        with st.chat_message("user", avatar=":material/person:"):
+            if text:
+                st.markdown(text)
+            for uploaded in uploaded_files:
+                st.image(uploaded, width=240, alt="Uploaded outfit")
+
+
+def _handle_chat_submission(chat_prompt, agent: ShopperAgent, db: LocalDB, chat_left) -> None:
+    """Persist one chat turn, run Olive, and refresh the conversation."""
+    uploaded_files = chat_prompt.files or []
+    text = chat_prompt.text or ""
+    if not text and not uploaded_files:
+        return
+
+    content = _build_user_content(text, uploaded_files)
+    st.session_state.messages.append({"role": "user", "content": content})
+    _render_submitted_user_message(chat_left, text, uploaded_files)
+
+    with st.status("Styling your shortlist…", expanded=True) as status:
+        try:
+            with chat_left:
+                with st.chat_message("assistant", avatar=":material/local_florist:"):
+                    answer = st.write_stream(agent.answer_stream(list(st.session_state.messages)))
+            results = agent.last_results
+            tools = getattr(agent, "last_tools", [])
+            # A clarification turn should not erase the previous lookbook.
+            if results:
+                st.session_state.last_results = results
+            status.update(label="Your edit is ready", state="complete", expanded=False)
+        except Exception as exc:
+            status.update(label="Olive hit a snag", state="error", expanded=True)
+            st.error(str(exc), icon=":material/error:")
+            answer, tools = "", []
+
+    if answer:
+        st.session_state.messages.append({"role": "assistant", "content": answer})
+    db.log_chat("streamlit-session", "de", st.session_state.messages, tools, "gpt-4o-mini")
+    st.rerun()
+
+
 def _render_lookbook(items) -> None:
     if not items:
         with st.container(border=True):
@@ -217,34 +330,11 @@ def _render_lookbook(items) -> None:
             shop_url = _item_value(item, "product_url") or _item_value(item, "website")
             if shop_url:
                 st.link_button("Shop piece ↗", shop_url, width="stretch")
+            if st.button("View details", key=f"details-{_item_value(item, 'id', title)}", width="stretch", icon=":material/visibility:"):
+                _remember_recent(item)
+                product_detail(item)
 
-@st.dialog("Reviewer queue", width="large")
-def reviewer_queue(db: LocalDB, settings) -> None:
-    st.caption("A quick human check before a new label joins the Olive edit.")
-    password = st.text_input("Reviewer password", type="password", key="reviewer_drawer_password", placeholder="Enter password")
-    if password != settings.reviewer_password:
-        st.info("Enter the reviewer password to view pending submissions.", icon=":material/lock:")
-        return
-
-    pending = db.list_candidates(status="new")
-    if not pending:
-        st.success("The queue is clear.", icon=":material/check_circle:")
-        return
-    st.badge(f"{len(pending)} pending", color="orange", icon=":material/schedule:")
-    for candidate in pending:
-        with st.container(border=True):
-            st.subheader(candidate.name, divider=False)
-            st.caption(f"{candidate.city or 'Germany'} · {candidate.category or 'Fashion'} · submitted by {candidate.submitted_by}")
-            st.markdown(candidate.website or "No website supplied")
-            approve, reject = st.columns(2, vertical_alignment="bottom")
-            if approve.button("Approve", key=f"drawer-approve-{candidate.id}", icon=":material/check:", width="stretch"):
-                db.update_candidate(candidate.id, "approved", "Approved in reviewer drawer")
-                st.toast(f"{candidate.name} approved", icon=":material/check_circle:")
-                st.rerun()
-            if reject.button("Reject", key=f"drawer-reject-{candidate.id}", icon=":material/close:", width="stretch"):
-                db.update_candidate(candidate.id, "rejected", "Rejected in reviewer drawer")
-                st.toast(f"{candidate.name} rejected", icon=":material/delete:")
-                st.rerun()
+    _render_recently_viewed()
 
 
 settings, catalog, store, agent, db, pinecone = runtime()
@@ -254,60 +344,28 @@ with st.container(horizontal=True, vertical_alignment="center"):
     st.markdown("# :green[:material/local_florist:] Olive")
     st.badge("Berlin · DE", icon=":material/location_on:", color="green")
     st.badge("Bilingual", icon=":material/language:", color="blue")
-    if st.button("Reviewer queue", icon=":material/admin_panel_settings:", type="secondary"):
-        reviewer_queue(db, settings)
 
 st.caption("Independent German fashion, edited with instinct — not endless scrolling.")
 
 chat_left, storefront = st.columns([1.2, 1], gap="large", vertical_alignment="top")
 with chat_left:
     st.header("Your personal edit", icon=":material/chat_bubble:")
-    st.caption("Tell Olive the mood. She'll do the digging.")
-    _render_messages(st.container())
+    st.caption("Tell Olive the mood — or use the + button to add or take a picture.")
+    _render_messages(st.container(), db)
 
 with storefront:
     st.header("The lookbook", icon=":material/style:")
     st.caption("Live picks from local labels")
     _render_lookbook(st.session_state.last_results)
 
-prompt = st.chat_input(
+chat_prompt = st.chat_input(
     "Try “linen tailoring for a gallery opening” …",
-    accept_file=True,
+    # The native + attachment control supports image upload, pasted images,
+    # and camera capture on devices whose browser exposes a camera picker.
+    accept_file="multiple",
     file_type=["png", "jpg", "jpeg", "webp"],
     submit_mode="disable",
 )
 
-if prompt is not None:
-    uploaded_files = prompt.files or []
-    text = prompt.text or ""
-    content: str | list[dict] = text
-    if uploaded_files:
-        parts: list[dict] = [{"type": "text", "text": text}]
-        for uploaded in uploaded_files:
-            encoded = base64.b64encode(uploaded.getvalue()).decode("ascii")
-            parts.append({"type": "image_url", "image_url": {"url": f"data:{uploaded.type};base64,{encoded}"}})
-        content = parts
-
-    if text or uploaded_files:
-        st.session_state.messages.append({"role": "user", "content": content})
-        with chat_left:
-            with st.chat_message("user", avatar=":material/person:"):
-                if text:
-                    st.markdown(text)
-                for uploaded in uploaded_files:
-                    st.image(uploaded, width=240, alt="Uploaded outfit")
-
-        with st.status("Styling your shortlist…", expanded=True) as status:
-            try:
-                answer, results, tools = agent.answer(st.session_state.messages)
-                st.session_state.last_results = results
-                status.update(label="Your edit is ready", state="complete", expanded=False)
-            except Exception as exc:
-                status.update(label="Olive hit a snag", state="error", expanded=True)
-                st.error(str(exc), icon=":material/error:")
-                answer, tools = "", []
-
-        if answer:
-            st.session_state.messages.append({"role": "assistant", "content": answer})
-        db.log_chat("streamlit-session", "de", st.session_state.messages, tools, "gpt-4o-mini")
-        st.rerun()
+if chat_prompt is not None:
+    _handle_chat_submission(chat_prompt, agent, db, chat_left)

@@ -14,6 +14,7 @@ langchain-core>=1.8.0
 langgraph>=1.2.12
 langchain-openai>=0.3,<1.0
 openevals>=0.2.5
+langsmith>=0.2,<1.0
 
 # Optional Pinecone adapter. Local vectors are used when it is not configured.
 pinecone>=3.0.0
@@ -27,4 +28,3 @@ firecrawl-py>=1.0.0
 # cohere>=5.0,<6.0
 # langchain-pinecone>=0.2,<1.0
 # langchain-community>=0.3,<1.0
-# langsmith>=0.1,<1.0

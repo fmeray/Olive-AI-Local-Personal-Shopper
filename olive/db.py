@@ -26,6 +26,11 @@ class LocalDB:
                     messages TEXT, tools_called TEXT, model_used TEXT,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS recommendation_feedback (
+                    session_id TEXT, message_id TEXT, rating INTEGER,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (session_id, message_id)
+                );
                 """
             )
 
@@ -61,4 +66,11 @@ class LocalDB:
             conn.execute(
                 "INSERT INTO chat_logs VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
                 (str(uuid4()), session_id, language, json.dumps(messages), json.dumps(tools), model),
+            )
+
+    def record_feedback(self, session_id: str, message_id: str, rating: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO recommendation_feedback (session_id, message_id, rating) VALUES (?, ?, ?)",
+                (session_id, message_id, int(rating)),
             )
