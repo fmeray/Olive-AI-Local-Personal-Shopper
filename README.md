@@ -1,70 +1,80 @@
-# Olive AI Local Personal Shopper
+# Olive — Local Personal Shopper MVP
 
-Olive is an AI personal shopper for clothing and accessory brands in Germany. It combines a curated local brand catalogue with semantic search and live web discovery:
+Olive is a bilingual Streamlit personal shopper for German fashion and
+accessory brands. This MVP implements the core of the technical specification:
 
-- **Pinecone** stores and retrieves approved brand profiles.
-- **OpenAI** provides the chat model and `text-embedding-3-small` embeddings.
-- **Tavily** provides current web results when the local catalogue is not enough.
-- **n8n** contains the working ingestion and chat workflow.
-- **Streamlit, LangChain, LangGraph, and LangSmith** are dependencies for the planned Python application and evaluation workflow.
+- grounded catalogue retrieval using `text-embedding-3-small` when OpenAI is configured;
+- deterministic local-vector fallback so the app runs without external services;
+- bilingual grounded shopper chat with strict catalogue context;
+- optional outfit/inspiration image analysis through the OpenAI vision-capable model;
+- structured recommendation cards and a Pydeck Germany map;
+- live agent inspector showing visual descriptors, tools, model, and query context;
+- brand suggestion intake and password-protected reviewer queue;
+- Docker deployment and local SQLite persistence for the MVP.
 
-## Setup
+The original n8n workflow remains in [`n8n/Workflow.json`](n8n/Workflow.json) as
+the earlier proof of concept.
 
-1. Create a virtual environment and install dependencies:
+## Run locally
 
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+streamlit run app.py
+```
 
-2. Copy `.env.example` to `.env` and fill in the OpenAI, Pinecone, and Tavily keys:
+The app can run with no API keys using the checked-in CSV and a deterministic
+local hash-vector index. For production-quality chat, multilingual embeddings,
+and image analysis, set `OPENAI_API_KEY` in `.env`.
 
-   ```bash
-   cp .env.example .env
-   ```
+Open the reviewer page from Streamlit's multipage navigation. Its default
+password is `change-me`; set `REVIEWER_PASSWORD` before deployment.
 
-   `.env` is local-only and must not be committed. The n8n workflow uses its own credentials for these services; configure those credentials in n8n rather than placing keys in `n8n/Workflow.json`.
+## Docker
 
-## Pinecone configuration
+```bash
+docker build -t olive-mvp .
+docker run --env-file .env -p 8501:8501 olive-mvp
+```
 
-The current n8n workflow expects this index configuration:
+The dataset is copied into the image by the `Dockerfile`, so it must be present
+before `docker build`. Alternatively, mount a replacement CSV and set
+`DATASET_PATH` to its container path:
 
-| Setting | Value |
-|---|---|
-| Index | `olive-brands-eu-n8n` |
-| Vector type | `dense` |
-| Dimension | `1536` |
-| Metric | `cosine` |
-| Cloud | `aws` |
-| Region | `us-east-1` |
+```bash
+docker run --env-file .env \
+  -v "$PWD/data:/app/data" \
+  -p 8501:8501 olive-mvp
+```
 
-The dimension must match `text-embedding-3-small`. If the embedding model changes, create or migrate to a compatible index before ingesting data.
+The app loads and indexes the dataset on first startup. If the CSV changes,
+restart the container; the local vector index is rebuilt during startup. For a
+large or frequently changing catalogue, use Pinecone and a scheduled ETL job.
 
-## Run the n8n workflow
+## Configuration
 
-Import [`n8n/Workflow.json`](n8n/Workflow.json) into n8n and configure credentials for OpenAI, Pinecone, and Tavily. Then:
-
-1. Create the Pinecone index once using the `Create Index` node, or create it manually with the settings above.
-2. Run `Manual Trigger (Run Once to Load CSV)` to ingest [`data/FashionBrandsBerlin-RevenueBase.csv`](data/FashionBrandsBerlin-RevenueBase.csv).
-3. Open the n8n chat interface and try: `I need a sustainable Berlin outfit under €150 for a summer wedding.`
-
-Olive asks for missing city, style, occasion, or budget details, searches Pinecone first, and uses Tavily only for a weak local match or a current-collection request. Recommendations must be supported by tool results and can be returned in German or English.
-
-See [`n8n/Workflow_documentation.md`](n8n/Workflow_documentation.md) for node details, privacy notes, troubleshooting, and maintenance guidance.
-
-## Environment variables
-
-`.env.example` lists the required and optional configuration. The minimum working setup is:
+Required for the hosted AI path:
 
 ```text
 OPENAI_API_KEY
-PINECONE_API_KEY
-TAVILY_API_KEY
+OPENAI_CHAT_MODEL=gpt-4o-mini
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 ```
 
-LangSmith variables enable tracing/evaluation when `LANGCHAIN_TRACING_V2=true`. Exa and Cohere are optional and are not required by the current n8n workflow.
+Optional integration settings are listed in [`.env.example`](.env.example)
+for Pinecone, Supabase, Tavily, Cohere, Exa, and LangSmith. The current MVP
+uses local SQLite and local vectors by default; Pinecone has an adapter, while
+Supabase and discovery/ETL providers remain the next production-hardening step.
 
 ## Data and privacy
 
-Shopper prompts are sent to the configured OpenAI model, web queries are sent to Tavily, and approved brand data is stored in Pinecone. Do not send personal data in discovery queries. Review provider retention and data-residency settings before using real customer information.
+The CSV is the initial approved-catalogue seed. User photos are processed in
+memory and are not written to SQLite or chat logs. The app stores text-only
+chat logs locally for the MVP. Before production use, configure EU data
+residency for all providers, confirm dataset licensing, add authentication and
+HTTPS, and replace the default reviewer password.
+
+See [`olive/`](olive/) for configuration, retrieval, agent, vision, geocoding,
+and persistence modules.

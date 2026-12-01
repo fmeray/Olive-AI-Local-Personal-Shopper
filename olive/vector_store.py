@@ -1,0 +1,40 @@
+from pathlib import Path
+
+import numpy as np
+
+
+class LocalVectorStore:
+    def __init__(self, path: Path, embedder):
+        self.path = path
+        self.embedder = embedder
+        self.items = []
+        self.vectors = np.empty((0, 1536), dtype=np.float32)
+
+    def build(self, items) -> None:
+        self.items = items
+        self.vectors = self.embedder.embed([self._text(item) for item in items])
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(self.path, vectors=self.vectors)
+
+    def search(self, query: str, k: int = 8, filters: dict | None = None):
+        if not self.items:
+            return []
+        query_vector = self.embedder.embed([query])[0]
+        scores = self.vectors @ query_vector
+        ranked = np.argsort(scores)[::-1]
+        results = []
+        for index in ranked:
+            item = self.items[int(index)]
+            if filters and filters.get("city") and filters["city"].lower() not in item.city.lower():
+                continue
+            if filters and filters.get("max_price") and item.price_eur and item.price_eur > filters["max_price"]:
+                continue
+            item.score = float(scores[index])
+            results.append(item)
+            if len(results) >= k:
+                break
+        return results
+
+    @staticmethod
+    def _text(item) -> str:
+        return " ".join(filter(None, [item.brand_name, item.product_name, item.city, item.description, item.categories, item.price_range]))

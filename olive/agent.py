@@ -1,0 +1,89 @@
+class ShopperAgent:
+    def __init__(self, settings, store, vision, db):
+        self.settings = settings
+        self.store = store
+        self.vision = vision
+        self.db = db
+        self.client = None
+        if settings.has_openai:
+            from openai import OpenAI
+            kwargs = {"api_key": settings.openai_api_key}
+            if settings.openai_base_url:
+                kwargs["base_url"] = settings.openai_base_url
+            self.client = OpenAI(**kwargs)
+
+    def answer(self, query: str, image_bytes: bytes | None = None, image_type: str = "image/jpeg"):
+        tools = []
+        visual_description = ""
+        if image_bytes:
+            visual_description = self.vision.describe(image_bytes, image_type)
+            tools.append("analyze_uploaded_photo")
+        search_query = " ".join(filter(None, [query, visual_description]))
+        filters = self._filters(search_query)
+        clarification = self._clarification(query, filters, bool(image_bytes))
+        if clarification:
+            return clarification, [], ["clarification_guardrail"], visual_description
+        results = self.store.search(search_query, k=8, filters=filters)
+        tools.append("search_catalog")
+        if not results and filters:
+            results = self.store.search(search_query, k=8)
+        if not results:
+            return "I couldn’t find an approved local match yet. Try another city, style, category, or budget.", [], tools, visual_description
+        if self.client:
+            answer = self._grounded_llm(query, visual_description, results)
+        else:
+            answer = self._fallback_answer(query, results)
+        return answer, results, tools, visual_description
+
+    def submit_candidate(self, name: str, website: str, city: str, category: str, contact: str, submitted_by: str = "customer"):
+        from uuid import uuid4
+        from .models import Candidate
+        candidate = Candidate(str(uuid4()), name, website, city, "DE", category, contact, submitted_by)
+        self.db.add_candidate(candidate)
+        return candidate
+
+    @staticmethod
+    def _filters(query: str):
+        from .catalog import extract_filters
+        return extract_filters(query)
+
+    @staticmethod
+    def _clarification(query: str, filters: dict, has_image: bool) -> str:
+        lowered = query.lower()
+        has_style = any(word in lowered for word in ["style", "streetwear", "minimal", "vintage", "formal", "casual", "sustainable", "elegant", "sport", "outfit", "dress", "jacket", "schmuck"])
+        has_occasion = any(word in lowered for word in ["wedding", "work", "office", "party", "summer", "winter", "everyday", "occasion", "hochzeit", "büro", "feier"])
+        missing = []
+        if not filters.get("city"):
+            missing.append("city")
+        if not has_style and not has_image:
+            missing.append("style")
+        if not has_occasion and not has_image:
+            missing.append("occasion")
+        if not filters.get("max_price"):
+            missing.append("budget")
+        if len(missing) >= 3 and len(query.split()) < 12:
+            first, second = missing[:2]
+            return f"To narrow this down, what {first} and {second} should I use?"
+        return ""
+
+    def _grounded_llm(self, query, visual, results):
+        context = "\n".join(
+            f"- {r.brand_name} | city={r.city} | categories={r.categories} | website={r.website} | description={r.description[:500]}"
+            for r in results
+        )
+        response = self.client.responses.create(
+            model=self.settings.openai_chat_model,
+            instructions=(
+                "You are Olive, a friendly bilingual German local-fashion shopper. "
+                "Only recommend brands present in the supplied APPROVED CATALOG. "
+                "Never invent prices, products, URLs, cities, or claims. Answer in the user's language. "
+                "Be concise and explain why each recommendation fits."
+            ),
+            input=f"USER REQUEST:\n{query}\nVISUAL DESCRIPTION:\n{visual}\nAPPROVED CATALOG:\n{context}",
+        )
+        return response.output_text
+
+    @staticmethod
+    def _fallback_answer(query, results):
+        names = ", ".join(r.brand_name for r in results[:3])
+        return f"I found {len(results)} approved local match(es) for your request. Start with {names}. Open the cards for the verified shop links and city details."
