@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -36,6 +37,36 @@ def load_catalog(path: Path) -> list[CatalogItem]:
             description=description, categories=categories,
             price_range=_first(row, "REVENUE_RANGE_ORG"),
         ))
+
+    # Ingested Firecrawl products are kept beside the seed CSV so the same
+    # local retrieval path can recommend actual pieces, not only brands.
+    ingest_path = path.with_name("olive_ingest.json")
+    if ingest_path.exists():
+        try:
+            payload = json.loads(ingest_path.read_text(encoding="utf-8"))
+            brands_by_name = {item.brand_name: item for item in items}
+            for product in payload.get("products", []):
+                brand = brands_by_name.get(product.get("brand_name", ""))
+                if not brand or not product.get("product_name"):
+                    continue
+                items.append(CatalogItem(
+                    id=hashlib.sha1(f"product:{brand.brand_name}:{product.get('product_url', '')}:{product['product_name']}".encode()).hexdigest()[:16],
+                    doc_type="product",
+                    brand_name=brand.brand_name,
+                    website=brand.website,
+                    city=brand.city,
+                    postal_code=brand.postal_code,
+                    country_code=brand.country_code,
+                    description=product.get("style_description", ""),
+                    categories=brand.categories,
+                    product_name=product["product_name"],
+                    price_eur=product.get("price"),
+                    product_url=product.get("product_url", ""),
+                    image_url=product.get("image_url", ""),
+                    og_image=product.get("og_image", "") or brand.og_image,
+                ))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            pass
     return items
 
 

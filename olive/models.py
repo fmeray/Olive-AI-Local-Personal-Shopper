@@ -18,6 +18,7 @@ class CatalogItem:
     price_eur: float | None = None
     product_url: str = ""
     image_url: str = ""
+    og_image: str = ""
     latitude: float | None = None
     longitude: float | None = None
     score: float = 0.0

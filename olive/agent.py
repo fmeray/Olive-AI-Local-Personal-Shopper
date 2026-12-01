@@ -134,4 +134,6 @@ class ShopperAgent:
             "product_url": item.product_url,
             "price_eur": item.price_eur,
             "price_range": item.price_range,
+            "image_url": item.image_url,
+            "og_image": item.og_image,
         }

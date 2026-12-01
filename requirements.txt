@@ -5,25 +5,26 @@ numpy>=1.26,<3.0
 pillow>=10.0,<12.0
 pydantic>=2.7,<3.0
 pydantic-settings>=2.2,<3.0
-streamlit>=1.40,<2.0
+streamlit>=1.67.0,<2.0
 pydeck>=0.9,<1.0
-pgeocode>=0.5,<1.0
+pgeocode>=0.4.0
 openai>=1.50,<2.0
-langgraph>=0.2,<1.0
-langchain-core>=0.3,<1.0
+langchain>=1.4.7
+langchain-core>=1.8.0
+langgraph>=1.2.12
 langchain-openai>=0.3,<1.0
+openevals>=0.2.5
 
 # Optional Pinecone adapter. Local vectors are used when it is not configured.
-pinecone>=5.0,<8.0
+pinecone>=3.0.0
 
 # Discovery and onboarding providers used by Olive.
 tavily-python>=0.5,<1.0
-firecrawl>=4.0,<5.0
+firecrawl-py>=1.0.0
 
 # Optional provider/integration packages for later production phases:
 # supabase>=2.0,<3.0
 # cohere>=5.0,<6.0
-# langchain>=0.3,<1.0
 # langchain-pinecone>=0.2,<1.0
 # langchain-community>=0.3,<1.0
 # langsmith>=0.1,<1.0
