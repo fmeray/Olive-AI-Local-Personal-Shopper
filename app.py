@@ -218,23 +218,6 @@ def _render_lookbook(items) -> None:
             if shop_url:
                 st.link_button("Shop piece ↗", shop_url, width="stretch")
 
-    # Each expander is an iframe-free, cached storefront snapshot.
-    brand_urls = {}
-    for item in items:
-        brand = _item_value(item, "brand_name")
-        website = _item_value(item, "website")
-        if brand and website:
-            brand_urls[brand] = website
-    for brand, website in brand_urls.items():
-        with st.expander(f"{brand} storefront preview", icon=":material/storefront:"):
-            snapshot = get_brand_snapshot(website)
-            preview_url = snapshot.get("screenshot_url") or snapshot.get("image_url")
-            if preview_url:
-                st.image(preview_url, width="stretch", alt=f"{brand} storefront preview")
-            else:
-                st.caption("A visual snapshot is not available for this shop yet.")
-            st.link_button("Open Brand Website ↗", website, width="stretch")
-
 @st.dialog("Reviewer queue", width="large")
 def reviewer_queue(db: LocalDB, settings) -> None:
     st.caption("A quick human check before a new label joins the Olive edit.")
