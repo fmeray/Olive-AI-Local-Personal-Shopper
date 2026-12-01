@@ -172,12 +172,17 @@ def _first_url(*values: str) -> str:
 
 @st.cache_data(ttl=3600, max_entries=256)
 def get_brand_snapshot(website_url: str) -> dict[str, str]:
-    """Return Firecrawl screenshot/branding and OG-image fallbacks for a brand site."""
+    """Return a persisted Firecrawl snapshot, refreshing only when expired."""
     if not website_url:
         return {}
 
-    snapshot: dict[str, str] = {}
     settings = get_settings()
+    snapshot_db = LocalDB(settings.db_file)
+    snapshot = snapshot_db.get_brand_snapshot(website_url, max_age_seconds=30 * 24 * 60 * 60)
+    if snapshot:
+        return snapshot
+
+    snapshot = {}
     if settings.firecrawl_api_key:
         try:
             from firecrawl import Firecrawl
@@ -229,6 +234,8 @@ def get_brand_snapshot(website_url: str) -> dict[str, str]:
         except Exception:
             pass
     snapshot["image_url"] = _first_url(snapshot.get("og_image"), snapshot.get("screenshot_url"))
+    if snapshot:
+        snapshot_db.save_brand_snapshot(website_url, snapshot)
     return snapshot
 
 

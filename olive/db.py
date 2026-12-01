@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -30,6 +31,11 @@ class LocalDB:
                     session_id TEXT, message_id TEXT, rating INTEGER,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (session_id, message_id)
+                );
+                CREATE TABLE IF NOT EXISTS brand_snapshots (
+                    website TEXT PRIMARY KEY,
+                    snapshot_json TEXT NOT NULL,
+                    fetched_at REAL NOT NULL
                 );
                 """
             )
@@ -73,4 +79,30 @@ class LocalDB:
             conn.execute(
                 "INSERT OR REPLACE INTO recommendation_feedback (session_id, message_id, rating) VALUES (?, ?, ?)",
                 (session_id, message_id, int(rating)),
+            )
+
+    def get_brand_snapshot(self, website: str, max_age_seconds: int) -> dict:
+        """Return a non-expired persisted Firecrawl snapshot, if available."""
+        cutoff = time.time() - max_age_seconds
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT snapshot_json FROM brand_snapshots "
+                "WHERE website=? AND fetched_at>=?",
+                (website, cutoff),
+            ).fetchone()
+        if not row:
+            return {}
+        try:
+            payload = json.loads(row[0])
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def save_brand_snapshot(self, website: str, snapshot: dict) -> None:
+        """Persist the latest Firecrawl/OG metadata for a brand website."""
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO brand_snapshots (website, snapshot_json, fetched_at) "
+                "VALUES (?, ?, ?)",
+                (website, json.dumps(snapshot, ensure_ascii=False), time.time()),
             )

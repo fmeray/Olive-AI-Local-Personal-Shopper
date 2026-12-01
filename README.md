@@ -6,12 +6,12 @@ accessory brands. This MVP implements the core of the technical specification:
 - grounded catalogue retrieval using `text-embedding-3-small` when OpenAI is configured;
 - deterministic local-vector fallback so the app runs without external services;
 - bilingual grounded shopper chat with strict catalogue context;
-- agent-triggered Firecrawl enrichment that feeds scraped evidence back into RAG;
-- optional outfit/inspiration image analysis through the OpenAI vision-capable model;
-- structured recommendation cards and a Pydeck Germany map;
+- batch Firecrawl product extraction persisted to `data/olive_ingest.json`;
+- outfit/inspiration image analysis through the OpenAI vision-capable model;
+- structured recommendation cards and live brand website previews;
 - conversational personal-shopper behavior with a warm opening greeting;
 - brand suggestion intake and password-protected reviewer queue;
-- Docker deployment and local SQLite persistence for the MVP.
+- persistent local SQLite storage for chat, feedback, candidates, and brand previews.
 
 The original n8n workflow remains in [`n8n/Workflow.json`](n8n/Workflow.json) as
 the earlier proof of concept.
@@ -30,19 +30,45 @@ The app can run with no API keys using the checked-in CSV and a deterministic
 local hash-vector index. For production-quality chat, multilingual embeddings,
 and image analysis, set `OPENAI_API_KEY` in `.env`.
 
+Attach an outfit photo from the native `+` button in the chat input. The modern
+Streamlit attachment flow supports image uploads and, on compatible devices,
+camera capture. Olive can also accept multiple images in one message.
+
 Open the reviewer page from Streamlit's multipage navigation. Its default
 password is `change-me`; set `REVIEWER_PASSWORD` before deployment.
 
-## Docker
+## Ingestion
+
+Run the batch ingestion job after changing the source catalogue or when fresh
+product data is needed:
+
+```bash
+python3 -m olive.ingest
+```
+
+The job geocodes brands, extracts products with Firecrawl, embeds brands and
+products, upserts them to Pinecone when configured, and writes the portable
+local product export to `data/olive_ingest.json`.
+
+Brand website screenshots, logos, and OG images are not stored as vector
+documents. They are cached in the `brand_snapshots` table in
+`data/olive.sqlite3` for 30 days, with Streamlit's one-hour cache providing a
+fast in-process layer. This prevents repeated Firecrawl calls across app
+restarts while keeping presentation assets separate from text RAG.
+
+## Docker (optional)
+
+Docker is not required for local development; the virtual-environment setup
+above is enough. Use Docker for reproducible deployment or when sharing the
+application with another environment.
 
 ```bash
 docker build -t olive-mvp .
 docker run --env-file .env -p 8501:8501 olive-mvp
 ```
 
-The dataset is copied into the image by the `Dockerfile`, so it must be present
-before `docker build`. Alternatively, mount a replacement CSV and set
-`DATASET_PATH` to its container path:
+The dataset is copied into the image by the current `Dockerfile`, so it must be
+present before `docker build`. Alternatively, mount the data directory:
 
 ```bash
 docker run --env-file .env \
@@ -54,10 +80,7 @@ The app loads and indexes the dataset on first startup. If the CSV changes,
 restart the container; the local vector index is rebuilt during startup. When
 `PINECONE_API_KEY` is configured, startup also creates `PINECONE_INDEX_NAME`
 if missing and upserts the catalogue embeddings into it. Use
-`PINECONE_DIMENSION=1536`, matching `text-embedding-3-small`. When a shopper
-asks for live products, prices, availability, or a current collection, the
-agent invokes Firecrawl, embeds the scraped page content, adds it to the
-active RAG index, and retrieves the enriched context before answering.
+`PINECONE_DIMENSION=1536`, matching `text-embedding-3-small`.
 
 If Pinecone is not visible after startup, rebuild/restart the container so the
 current code and `.env` are loaded, then check the sidebar's `Pinecone:` status.
@@ -75,16 +98,20 @@ OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 
 Optional integration settings are listed in [`.env.example`](.env.example)
 for Pinecone, Tavily, Firecrawl, Supabase, Cohere, and LangSmith. Tavily is
-used to discover candidate brand URLs and Firecrawl scrapes their pages for
-review evidence. The current MVP
-uses local SQLite and local vectors by default; Pinecone has an adapter, while
-Supabase and the full scheduled ETL remain the next production-hardening step.
+used to discover candidate brand URLs and Firecrawl scrapes products and review
+evidence. LangSmith tracing is enabled with either the `LANGCHAIN_*` or
+`LANGSMITH_*` variables. For EU tracing, use the API endpoint
+`https://eu.api.smith.langchain.com` (the `eu.smith.langchain.com` URL is the
+dashboard, not the SDK endpoint). The current MVP uses local SQLite and local
+vectors by default; Pinecone has an adapter, while Supabase and scheduled ETL
+remain optional production-hardening steps.
 
 ## Data and privacy
 
 The CSV is the initial approved-catalogue seed. User photos are processed in
-memory and are not written to SQLite or chat logs. The app stores text-only
-chat logs locally for the MVP. Before production use, configure EU data
+memory and are not written to SQLite or chat logs. The app stores chat logs,
+candidate submissions, recommendation feedback, and cached brand preview
+metadata locally for the MVP. Before production use, configure EU data
 residency for all providers, confirm dataset licensing, add authentication and
 HTTPS, and replace the default reviewer password.
 
