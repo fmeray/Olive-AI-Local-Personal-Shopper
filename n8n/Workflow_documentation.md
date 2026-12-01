@@ -28,7 +28,7 @@ When Chat Message Received -> Olive AI Agent -> response
                            Tavily Web Search Tool
 ```
 
-The same Pinecone index, `olive-brands-eu-n8n`, is used for ingestion and retrieval.
+The same Pinecone index, `mvp-olive`, is used for ingestion and retrieval.
 
 ## 3. Node reference
 
@@ -43,7 +43,7 @@ The same Pinecone index, `olive-brands-eu-n8n`, is used for ingestion and retrie
 | Default Data Loader | Document Default Data Loader | Turns `pageContent` into LangChain documents and attaches metadata. |
 | Recursive Character Text Splitter | Text Splitter | Splits documents with a 100-character overlap. |
 | OpenAI Embeddings (Ingest) | OpenAI Embeddings | Generates vectors for the documents. |
-| Pinecone Vector Store (Insert) | Pinecone Vector Store | Inserts embedded documents into `olive-brands-eu-n8n`. |
+| Pinecone Vector Store (Insert) | Pinecone Vector Store | Inserts embedded documents into `mvp-olive`. |
 | Create Index | HTTP Request | Creates the Pinecone index with 1,536 dimensions and cosine similarity. It is a one-time setup node. |
 
 The generated document combines brand, city/country, website, categories, industry, description, employee range, and revenue range.
@@ -75,7 +75,7 @@ The agent system prompt defines this routing policy:
 Configure n8n credentials for OpenAI (chat and embeddings), Pinecone, and Tavily. The Pinecone index must use:
 
 ```text
-Name:      olive-brands-eu-n8n
+Name:      mvp-olive
 Vector:    dense
 Dimension: 1536
 Metric:    cosine

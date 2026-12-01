@@ -71,9 +71,9 @@
         "mode": "insert",
         "pineconeIndex": {
           "__rl": true,
-          "value": "olive-brands-eu-n8n",
+          "value": "mvp-olive",
           "mode": "list",
-          "cachedResultName": "olive-brands-eu-n8n"
+          "cachedResultName": "mvp-olive"
         },
         "options": {}
       },
@@ -232,9 +232,9 @@
         "toolDescription": "Searches the curated Pinecone database of Berlin and German fashion brands (from RevenueBase) for brand names, descriptions, specialties, city, and websites.",
         "pineconeIndex": {
           "__rl": true,
-          "value": "olive-brands-eu-n8n",
+          "value": "mvp-olive",
           "mode": "list",
-          "cachedResultName": "olive-brands-eu-n8n",
+          "cachedResultName": "mvp-olive",
           "cachedResultUrl": ""
         },
         "topK": 5,
@@ -335,7 +335,7 @@
         "nodeCredentialType": "pineconeApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "{\n  \"name\": \"olive-brands-eu-n8n\",\n  \"vector_type\": \"dense\",\n  \"dimension\": 1536,\n  \"metric\": \"cosine\",\n  \"spec\": {\n    \"serverless\": {\n      \"cloud\": \"aws\",\n      \"region\": \"us-east-1\"\n    }\n  }\n}",
+        "jsonBody": "{\n  \"name\": \"mvp-olive\",\n  \"vector_type\": \"dense\",\n  \"dimension\": 1536,\n  \"metric\": \"cosine\",\n  \"spec\": {\n    \"serverless\": {\n      \"cloud\": \"aws\",\n      \"region\": \"us-east-1\"\n    }\n  }\n}",
         "options": {}
       },
       "type": "n8n-nodes-base.httpRequest",

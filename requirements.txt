@@ -13,11 +13,13 @@ openai>=1.50,<2.0
 # Optional Pinecone adapter. Local vectors are used when it is not configured.
 pinecone>=5.0,<8.0
 
+# Discovery and onboarding providers used by Olive.
+tavily-python>=0.5,<1.0
+firecrawl>=4.0,<5.0
+
 # Optional provider/integration packages for later production phases:
-# tavily-python>=0.5,<1.0
 # supabase>=2.0,<3.0
 # cohere>=5.0,<6.0
-# exa-py>=1.0,<2.0
 # langchain>=0.3,<1.0
 # langchain-openai>=0.3,<1.0
 # langchain-pinecone>=0.2,<1.0

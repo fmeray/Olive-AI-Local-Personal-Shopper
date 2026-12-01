@@ -40,8 +40,9 @@ docker run --env-file .env -p 8501:8501 olive-mvp
 ```
 
 The dataset is copied into the image by the `Dockerfile`, so it must be present
-before `docker build`. Alternatively, mount a replacement CSV and set
-`DATASET_PATH` to its container path:
+before `docker build`. The MVP does not use `DATASET_URL` and does not download
+catalogue data from GitHub at startup. To replace the bundled dataset, mount a
+replacement CSV at the same container path:
 
 ```bash
 docker run --env-file .env \
@@ -49,9 +50,10 @@ docker run --env-file .env \
   -p 8501:8501 olive-mvp
 ```
 
-The app loads and indexes the dataset on first startup. If the CSV changes,
-restart the container; the local vector index is rebuilt during startup. For a
-large or frequently changing catalogue, use Pinecone and a scheduled ETL job.
+The app loads and indexes `/app/data/FashionBrandsBerlin-RevenueBase.csv` on
+first startup. If the bundled CSV changes, rebuild the image; if a mounted CSV
+changes, restart the container. For a large or frequently changing catalogue,
+use Pinecone and a scheduled ETL job.
 
 ## Configuration
 
@@ -64,9 +66,11 @@ OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 ```
 
 Optional integration settings are listed in [`.env.example`](.env.example)
-for Pinecone, Supabase, Tavily, Cohere, Exa, and LangSmith. The current MVP
+for Pinecone, Tavily, Firecrawl, Supabase, Cohere, and LangSmith. Tavily is
+used to discover candidate brand URLs and Firecrawl scrapes their pages for
+review evidence. The current MVP
 uses local SQLite and local vectors by default; Pinecone has an adapter, while
-Supabase and discovery/ETL providers remain the next production-hardening step.
+Supabase and the full scheduled ETL remain the next production-hardening step.
 
 ## Data and privacy
 

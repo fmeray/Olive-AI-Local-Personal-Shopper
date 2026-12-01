@@ -15,13 +15,13 @@ class Settings(BaseSettings):
     openai_embedding_model: str = "text-embedding-3-small"
     openai_base_url: str | None = None
     pinecone_api_key: str | None = None
-    pinecone_index_name: str = "olive-brands-eu"
+    pinecone_index_name: str = "mvp-olive"
     pinecone_namespace: str = ""
     pinecone_cloud: str = "aws"
     pinecone_region: str = "eu-west-1"
     tavily_api_key: str | None = None
+    firecrawl_api_key: str | None = None
     cohere_api_key: str | None = None
-    exa_api_key: str | None = None
     supabase_url: str | None = None
     supabase_key: str | None = None
     reviewer_password: str = "change-me"
