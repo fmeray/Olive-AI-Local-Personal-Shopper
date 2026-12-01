@@ -1,3 +1,13 @@
+from typing import TypedDict
+
+
+class ShopperState(TypedDict, total=False):
+    query: str
+    visual: str
+    context: str
+    answer: str
+
+
 class ShopperAgent:
     def __init__(self, settings, store, vision, db):
         self.settings = settings
@@ -11,6 +21,7 @@ class ShopperAgent:
             if settings.openai_base_url:
                 kwargs["base_url"] = settings.openai_base_url
             self.client = OpenAI(**kwargs)
+        self.graph = self._build_graph()
 
     def answer(self, query: str, image_bytes: bytes | None = None, image_type: str = "image/jpeg"):
         tools = []
@@ -30,7 +41,7 @@ class ShopperAgent:
         if not results:
             return "I couldn’t find an approved local match yet. Try another city, style, category, or budget.", [], tools, visual_description
         if self.client:
-            answer = self._grounded_llm(query, visual_description, results)
+            answer = self._graph_answer(query, visual_description, results)
         else:
             answer = self._fallback_answer(query, results)
         return answer, results, tools, visual_description
@@ -67,21 +78,43 @@ class ShopperAgent:
         return ""
 
     def _grounded_llm(self, query, visual, results):
-        context = "\n".join(
+        context = results if isinstance(results, str) else "\n".join(
             f"- {r.brand_name} | city={r.city} | categories={r.categories} | website={r.website} | description={r.description[:500]}"
             for r in results
         )
         response = self.client.responses.create(
             model=self.settings.openai_chat_model,
             instructions=(
-                "You are Olive, a friendly bilingual German local-fashion shopper. "
+                "You are Olive, a sassy, witty, decisive Berlin fashion insider and bilingual local-fashion shopper. "
                 "Only recommend brands present in the supplied APPROVED CATALOG. "
                 "Never invent prices, products, URLs, cities, or claims. Answer in the user's language. "
-                "Be concise and explain why each recommendation fits."
+                "Never say 'As an AI', 'Based on the provided context', 'Here are some options that might suit your needs', "
+                "or 'I would be happy to help you with that'. Be concise, stylish, and decisive."
             ),
             input=f"USER REQUEST:\n{query}\nVISUAL DESCRIPTION:\n{visual}\nAPPROVED CATALOG:\n{context}",
         )
         return response.output_text
+
+    def _build_graph(self):
+        try:
+            from langgraph.graph import END, START, StateGraph
+
+            graph = StateGraph(ShopperState)
+            graph.add_node("grounded_response", lambda state: {"answer": self._grounded_llm(state["query"], state.get("visual", ""), state["context"])})
+            graph.add_edge(START, "grounded_response")
+            graph.add_edge("grounded_response", END)
+            return graph.compile()
+        except Exception:
+            return None
+
+    def _graph_answer(self, query, visual, results):
+        context = "\n".join(
+            f"- {r.brand_name} | city={r.city} | categories={r.categories} | website={r.website} | description={r.description[:500]}"
+            for r in results
+        )
+        if self.graph:
+            return self.graph.invoke({"query": query, "visual": visual, "context": context})["answer"]
+        return self._grounded_llm(query, visual, results)
 
     @staticmethod
     def _fallback_answer(query, results):

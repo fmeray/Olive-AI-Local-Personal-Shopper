@@ -1,5 +1,5 @@
 import streamlit as st
-import pydeck as pdk
+import streamlit.components.v1 as components
 
 from olive.agent import ShopperAgent
 from olive.catalog import load_catalog
@@ -43,6 +43,23 @@ if "last_results" not in st.session_state:
 if "inspector" not in st.session_state:
     st.session_state.inspector = {}
 
+with st.sidebar:
+    st.subheader("Reviewer queue")
+    reviewer_password = st.text_input("Password", type="password")
+    if reviewer_password == settings.reviewer_password:
+        pending = db.list_candidates(status="new")
+        if not pending:
+            st.caption("No pending suggestions.")
+        for candidate in pending:
+            st.markdown(f"**{candidate.name}**  \\n+{candidate.website}")
+            approve, reject = st.columns(2)
+            if approve.button("Approve", key=f"sidebar-approve-{candidate.id}"):
+                db.update_candidate(candidate.id, "approved", "Approved in sidebar")
+                st.rerun()
+            if reject.button("Reject", key=f"sidebar-reject-{candidate.id}"):
+                db.update_candidate(candidate.id, "rejected", "Rejected in sidebar")
+                st.rerun()
+
 st.title("🫒 Olive")
 st.caption("A bilingual personal shopper for independent German fashion and accessory brands.")
 
@@ -75,17 +92,25 @@ with left:
             render_card(item)
 
 with right:
-    tab_map, tab_inspector = st.tabs(["Brand map", "Agent inspector"])
-    with tab_map:
-        map_items = [x for x in (st.session_state.last_results or catalog) if x.latitude and x.longitude]
-        if map_items:
-            data = [{"lat": x.latitude, "lon": x.longitude, "name": x.brand_name, "city": x.city, "website": x.website} for x in map_items]
-            layer = pdk.Layer("ScatterplotLayer", data=data, get_position="[lon, lat]", get_radius=5000, get_fill_color="[57, 181, 74, 190]", pickable=True)
-            view = pdk.ViewState(latitude=51.1, longitude=10.4, zoom=5)
-            st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view, tooltip={"html": "<b>{name}</b><br/>{city}<br/>{website}"}, map_style=None))
+    tab_lookbook, tab_inspector = st.tabs(["Brand lookbook", "Agent inspector"])
+    with tab_lookbook:
+        lookbook = st.session_state.last_results or catalog[:6]
+        if lookbook:
+            selected = st.selectbox("Live storefront", [item.brand_name for item in lookbook])
+            selected_item = next(item for item in lookbook if item.brand_name == selected)
+            for item in lookbook:
+                with st.container(border=True):
+                    st.markdown(f"**{item.brand_name}** · {item.city}")
+                    st.caption(item.categories[:120])
+                    if item.website:
+                        st.link_button("Shop brand ↗", item.website)
+                    if item.brand_name == selected and item.website:
+                        try:
+                            components.iframe(item.website, height=420, scrolling=True)
+                        except Exception:
+                            st.info("This shop blocks embedded previews. Use the direct shop link above.")
         else:
-            st.info("No geocoded catalogue records are available yet. Add postal codes or configure pgeocode data.")
-        st.caption(f"Showing {len(map_items)} approved catalogue location(s).")
+            st.info("The lookbook will populate after catalogue retrieval.")
     with tab_inspector:
         inspector = st.session_state.inspector
         if inspector:

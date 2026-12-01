@@ -40,9 +40,8 @@ docker run --env-file .env -p 8501:8501 olive-mvp
 ```
 
 The dataset is copied into the image by the `Dockerfile`, so it must be present
-before `docker build`. The MVP does not use `DATASET_URL` and does not download
-catalogue data from GitHub at startup. To replace the bundled dataset, mount a
-replacement CSV at the same container path:
+before `docker build`. Alternatively, mount a replacement CSV and set
+`DATASET_PATH` to its container path:
 
 ```bash
 docker run --env-file .env \
@@ -50,10 +49,9 @@ docker run --env-file .env \
   -p 8501:8501 olive-mvp
 ```
 
-The app loads and indexes `/app/data/FashionBrandsBerlin-RevenueBase.csv` on
-first startup. If the bundled CSV changes, rebuild the image; if a mounted CSV
-changes, restart the container. For a large or frequently changing catalogue,
-use Pinecone and a scheduled ETL job.
+The app loads and indexes the dataset on first startup. If the CSV changes,
+restart the container; the local vector index is rebuilt during startup. For a
+large or frequently changing catalogue, use Pinecone and a scheduled ETL job.
 
 ## Configuration
 

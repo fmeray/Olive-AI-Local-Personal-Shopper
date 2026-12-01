@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     local_db_path: str = "data/olive.sqlite3"
     local_index_path: str = "data/olive_vectors.npz"
     langchain_tracing_v2: bool = False
+    langsmith_tracing: bool = False
+    langsmith_endpoint: str = "https://eu.smith.langchain.com"
+    langsmith_api_key: str | None = None
+    langsmith_project: str = "olive-mvp-eu"
 
     @property
     def dataset_file(self) -> Path:
