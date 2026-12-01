@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     pinecone_namespace: str = ""
     pinecone_cloud: str = "aws"
     pinecone_region: str = "eu-west-1"
+    pinecone_dimension: int = 1536
+    pinecone_metric: str = "cosine"
     tavily_api_key: str | None = None
     firecrawl_api_key: str | None = None
     cohere_api_key: str | None = None

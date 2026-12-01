@@ -4,6 +4,7 @@ from .catalog import load_catalog
 from .config import get_settings
 from .embeddings import Embeddings
 from .geocode import enrich
+from .pinecone_store import PineconeStore
 from .vector_store import LocalVectorStore
 
 
@@ -12,6 +13,9 @@ def rebuild_local_index():
     items = enrich(load_catalog(settings.dataset_file))
     store = LocalVectorStore(settings.index_file, Embeddings(settings))
     store.build(items)
+    pinecone = PineconeStore(settings)
+    if pinecone.enabled and store.embedder.client:
+        pinecone.upsert(items, store.vectors)
     return len(items)
 
 

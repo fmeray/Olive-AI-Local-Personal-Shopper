@@ -1,14 +1,16 @@
+import base64
+
 import streamlit as st
 import streamlit.components.v1 as components
 
-from olive.agent import ShopperAgent
+from olive.agent import SYSTEM_PROMPT, ShopperAgent
 from olive.catalog import load_catalog
 from olive.config import get_settings
 from olive.db import LocalDB
 from olive.embeddings import Embeddings
 from olive.geocode import enrich
+from olive.pinecone_store import PineconeStore
 from olive.vector_store import LocalVectorStore
-from olive.vision import VisionService
 
 
 st.set_page_config(page_title="Olive · Local Personal Shopper", page_icon="🫒", layout="wide")
@@ -21,8 +23,11 @@ def runtime():
     embedder = Embeddings(settings)
     store = LocalVectorStore(settings.index_file, embedder)
     store.build(items)
+    pinecone = PineconeStore(settings)
+    if pinecone.enabled and embedder.client:
+        pinecone.upsert(items, store.vectors)
     db = LocalDB(settings.db_file)
-    return settings, items, store, ShopperAgent(settings, store, VisionService(settings), db), db
+    return settings, items, store, ShopperAgent(settings, store, db), db, pinecone
 
 
 def render_card(item):
@@ -35,15 +40,17 @@ def render_card(item):
         st.caption(f"Catalog similarity: {item.score:.2f} · source: approved local catalogue")
 
 
-settings, catalog, store, agent, db = runtime()
+settings, catalog, store, agent, db, pinecone = runtime()
 if "messages" not in st.session_state:
-    st.session_state.messages = []
+    st.session_state.messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "assistant", "content": "Hey! I'm Olive — your shortcut to Berlin's best independent fashion labels. Tell me what you're hunting for (or drop an outfit pic), and I'll pull the coolest local pieces for you."},
+    ]
 if "last_results" not in st.session_state:
     st.session_state.last_results = []
-if "inspector" not in st.session_state:
-    st.session_state.inspector = {}
 
 with st.sidebar:
+    st.caption(f"Pinecone: {pinecone.status}")
     st.subheader("Reviewer queue")
     reviewer_password = st.text_input("Password", type="password")
     if reviewer_password == settings.reviewer_password:
@@ -67,23 +74,32 @@ left, right = st.columns([1.3, 1], gap="large")
 with left:
     st.subheader("Shopper chat")
     for message in st.session_state.messages:
+        if message["role"] not in {"user", "assistant"}:
+            continue
+        content = message.get("content", "")
+        if not isinstance(content, str) or not content:
+            continue
         with st.chat_message(message["role"]):
-            st.markdown(message["content"])
+            st.markdown(content)
 
     image = st.file_uploader("Optional outfit or inspiration image", type=["png", "jpg", "jpeg"], key="image")
     prompt = st.chat_input("Try: sustainable Berlin outfit under €150 for a summer wedding")
     if prompt:
-        st.session_state.messages.append({"role": "user", "content": prompt})
+        user_content: str | list[dict] = prompt
+        if image:
+            encoded = base64.b64encode(image.getvalue()).decode("ascii")
+            user_content = [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:{image.type};base64,{encoded}"}},
+            ]
+        st.session_state.messages.append({"role": "user", "content": user_content})
         with st.chat_message("user"):
             st.markdown(prompt)
-        image_bytes = image.getvalue() if image else None
-        image_type = image.type if image else "image/jpeg"
         with st.spinner("Searching the approved catalogue…"):
-            answer, results, tools, visual = agent.answer(prompt, image_bytes, image_type)
-        st.session_state.messages.append({"role": "assistant", "content": answer})
+            answer, results, tools = agent.answer(st.session_state.messages)
         st.session_state.last_results = results
-        st.session_state.inspector = {"tools": tools, "visual": visual, "query": prompt, "model": settings.openai_chat_model if settings.has_openai else "local grounded fallback"}
-        db.log_chat("streamlit-session", "de", st.session_state.messages[-10:], tools, st.session_state.inspector["model"])
+        model = "gpt-4o-mini"
+        db.log_chat("streamlit-session", "de", st.session_state.messages, tools, model)
         st.rerun()
 
     if st.session_state.last_results:
@@ -92,8 +108,7 @@ with left:
             render_card(item)
 
 with right:
-    tab_lookbook, tab_inspector = st.tabs(["Brand lookbook", "Agent inspector"])
-    with tab_lookbook:
+    with st.container():
         lookbook = st.session_state.last_results or catalog[:6]
         if lookbook:
             selected = st.selectbox("Live storefront", [item.brand_name for item in lookbook])
@@ -111,24 +126,3 @@ with right:
                             st.info("This shop blocks embedded previews. Use the direct shop link above.")
         else:
             st.info("The lookbook will populate after catalogue retrieval.")
-    with tab_inspector:
-        inspector = st.session_state.inspector
-        if inspector:
-            st.json(inspector)
-        else:
-            st.info("The inspector will show retrieved filters, visual descriptors, tools, and model after your first request.")
-
-st.divider()
-with st.expander("Suggest a local brand"):
-    with st.form("candidate_form"):
-        name = st.text_input("Brand name")
-        website = st.text_input("Website")
-        city = st.text_input("City")
-        category = st.text_input("Category")
-        contact = st.text_input("Contact (optional)")
-        if st.form_submit_button("Submit for review"):
-            if name and website:
-                agent.submit_candidate(name, website, city, category, contact)
-                st.success("Thanks — the brand was added to the reviewer queue.")
-            else:
-                st.error("Brand name and website are required.")

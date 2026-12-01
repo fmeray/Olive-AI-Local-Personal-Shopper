@@ -9,7 +9,7 @@ accessory brands. This MVP implements the core of the technical specification:
 - agent-triggered Firecrawl enrichment that feeds scraped evidence back into RAG;
 - optional outfit/inspiration image analysis through the OpenAI vision-capable model;
 - structured recommendation cards and a Pydeck Germany map;
-- live agent inspector showing visual descriptors, tools, model, and query context;
+- conversational personal-shopper behavior with a warm opening greeting;
 - brand suggestion intake and password-protected reviewer queue;
 - Docker deployment and local SQLite persistence for the MVP.
 
@@ -51,11 +51,17 @@ docker run --env-file .env \
 ```
 
 The app loads and indexes the dataset on first startup. If the CSV changes,
-restart the container; the local vector index is rebuilt during startup. When a
-shopper asks for live products, prices, availability, or a current collection,
-the agent invokes Firecrawl, embeds the scraped page content, adds it to the
-active RAG index, and retrieves the enriched context before answering. For a
-large or frequently changing catalogue, use Pinecone and a scheduled ETL job.
+restart the container; the local vector index is rebuilt during startup. When
+`PINECONE_API_KEY` is configured, startup also creates `PINECONE_INDEX_NAME`
+if missing and upserts the catalogue embeddings into it. Use
+`PINECONE_DIMENSION=1536`, matching `text-embedding-3-small`. When a shopper
+asks for live products, prices, availability, or a current collection, the
+agent invokes Firecrawl, embeds the scraped page content, adds it to the
+active RAG index, and retrieves the enriched context before answering.
+
+If Pinecone is not visible after startup, rebuild/restart the container so the
+current code and `.env` are loaded, then check the sidebar's `Pinecone:` status.
+The configured cloud and region must match the Pinecone serverless region.
 
 ## Configuration
 

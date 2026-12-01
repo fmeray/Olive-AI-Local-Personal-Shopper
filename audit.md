@@ -75,7 +75,7 @@ Streamlit UI
   ├─ bilingual chat + image upload
   ├─ recommendation cards
   ├─ Pydeck Germany map
-  ├─ agent inspector
+  ├─ conversational agent
   └─ brand suggestion form
           │
           ▼
