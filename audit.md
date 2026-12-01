@@ -38,6 +38,9 @@ the source code.
   dimensions.
 - Tavily is the discovery/search provider.
 - Firecrawl is the scraping/evidence provider for candidate brand pages.
+- Firecrawl is also an agent tool for live product and collection requests; its
+  scraped content is embedded and added to the active RAG index before the
+  final response.
 - Exa is explicitly not used and has been removed from the MVP configuration,
   dependencies, and discovery code.
 - Scraped web content is evidence for review and must not be treated as an
@@ -87,6 +90,10 @@ Shopper agent
 
 Discovery process
   Tavily search → candidate URLs → Firecrawl evidence scrape → human review
+
+Agent live retrieval
+  shopper query → local RAG → agent decides live lookup → Firecrawl scrape
+  → embed scraped content → add to RAG → retrieve enriched context → response
 
 Container
   Docker image → Streamlit app + bundled CSV + runtime dependencies
@@ -174,11 +181,11 @@ The following items are intentionally not complete production features yet:
 - Pinecone is not the default runtime store; local vectors are used by default.
 - Supabase persistence is not wired into the main runtime.
 - Product-level catalogues are not yet extracted from brand shops.
-- Firecrawl evidence is implemented in discovery, but full onboarding criteria
-  scoring and automatic profile extraction still need to be added.
+- Firecrawl live RAG enrichment is implemented, but full onboarding criteria
+  scoring and automatic structured profile extraction still need to be added.
 - Monthly product ETL, vision enrichment, and scheduled jobs are not complete.
-- Tavily/Firecrawl discovery is a helper path and is not yet exposed as a
-  dedicated admin trigger.
+- Tavily/Firecrawl candidate discovery is still a helper path and is not yet
+  exposed as a dedicated admin trigger.
 - Reviewer approval currently changes candidate status but does not trigger a
   complete scrape-and-upsert pipeline.
 - Authentication, HTTPS, rate limiting, audit retention, and production

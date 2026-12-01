@@ -32,7 +32,11 @@ class ProductExtraction(BaseModel):
 def _firecrawl_products(website: str, settings) -> list[Product]:
     if not settings.firecrawl_api_key or not website:
         return []
-    from firecrawl import Firecrawl
+    try:
+        from firecrawl import Firecrawl
+    except ModuleNotFoundError:
+        print("Firecrawl SDK is not installed; skipping structured product extraction. Install requirements.txt.")
+        return []
 
     client = Firecrawl(api_key=settings.firecrawl_api_key)
     prompt = (

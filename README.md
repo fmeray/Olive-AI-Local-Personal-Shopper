@@ -6,6 +6,7 @@ accessory brands. This MVP implements the core of the technical specification:
 - grounded catalogue retrieval using `text-embedding-3-small` when OpenAI is configured;
 - deterministic local-vector fallback so the app runs without external services;
 - bilingual grounded shopper chat with strict catalogue context;
+- agent-triggered Firecrawl enrichment that feeds scraped evidence back into RAG;
 - optional outfit/inspiration image analysis through the OpenAI vision-capable model;
 - structured recommendation cards and a Pydeck Germany map;
 - live agent inspector showing visual descriptors, tools, model, and query context;
@@ -50,7 +51,10 @@ docker run --env-file .env \
 ```
 
 The app loads and indexes the dataset on first startup. If the CSV changes,
-restart the container; the local vector index is rebuilt during startup. For a
+restart the container; the local vector index is rebuilt during startup. When a
+shopper asks for live products, prices, availability, or a current collection,
+the agent invokes Firecrawl, embeds the scraped page content, adds it to the
+active RAG index, and retrieves the enriched context before answering. For a
 large or frequently changing catalogue, use Pinecone and a scheduled ETL job.
 
 ## Configuration

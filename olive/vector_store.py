@@ -16,6 +16,15 @@ class LocalVectorStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(self.path, vectors=self.vectors)
 
+    def add(self, items) -> None:
+        if not items:
+            return
+        new_vectors = self.embedder.embed([self._text(item) for item in items])
+        self.items.extend(items)
+        self.vectors = np.vstack([self.vectors, new_vectors]) if len(self.vectors) else new_vectors
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(self.path, vectors=self.vectors)
+
     def search(self, query: str, k: int = 8, filters: dict | None = None):
         if not self.items:
             return []

@@ -51,7 +51,7 @@ with st.sidebar:
         if not pending:
             st.caption("No pending suggestions.")
         for candidate in pending:
-            st.markdown(f"**{candidate.name}**  \\n+{candidate.website}")
+            st.markdown(f"**{candidate.name}** — {candidate.website}")
             approve, reject = st.columns(2)
             if approve.button("Approve", key=f"sidebar-approve-{candidate.id}"):
                 db.update_candidate(candidate.id, "approved", "Approved in sidebar")

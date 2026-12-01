@@ -1,5 +1,7 @@
 from typing import TypedDict
 
+from .firecrawl_service import FirecrawlService
+
 
 class ShopperState(TypedDict, total=False):
     query: str
@@ -14,6 +16,7 @@ class ShopperAgent:
         self.store = store
         self.vision = vision
         self.db = db
+        self.firecrawl = FirecrawlService(settings)
         self.client = None
         if settings.has_openai:
             from openai import OpenAI
@@ -36,6 +39,13 @@ class ShopperAgent:
             return clarification, [], ["clarification_guardrail"], visual_description
         results = self.store.search(search_query, k=8, filters=filters)
         tools.append("search_catalog")
+        if self._should_fetch_live(query, results) and self.firecrawl.enabled:
+            live_records = self.firecrawl.scrape_for_rag(results or self.store.items, search_query)
+            if live_records:
+                self.store.add(live_records)
+                tools.append("firecrawl_live_catalogue")
+                # The scraped result is now part of the same RAG index.
+                results = self.store.search(search_query, k=8, filters=filters)
         if not results and filters:
             results = self.store.search(search_query, k=8)
         if not results:
@@ -59,6 +69,15 @@ class ShopperAgent:
         return extract_filters(query)
 
     @staticmethod
+    def _should_fetch_live(query: str, results) -> bool:
+        live_terms = [
+            "current", "latest", "new collection", "available", "in stock",
+            "shop", "product", "products", "price", "collection", "sale",
+            "aktuell", "neu", "kollektion", "verfügbar", "preis", "produkt",
+        ]
+        return not results or any(term in query.lower() for term in live_terms)
+
+    @staticmethod
     def _clarification(query: str, filters: dict, has_image: bool) -> str:
         lowered = query.lower()
         has_style = any(word in lowered for word in ["style", "streetwear", "minimal", "vintage", "formal", "casual", "sustainable", "elegant", "sport", "outfit", "dress", "jacket", "schmuck"])
@@ -79,7 +98,7 @@ class ShopperAgent:
 
     def _grounded_llm(self, query, visual, results):
         context = results if isinstance(results, str) else "\n".join(
-            f"- {r.brand_name} | city={r.city} | categories={r.categories} | website={r.website} | description={r.description[:500]}"
+            f"- source={r.doc_type} | {r.brand_name} | city={r.city} | categories={r.categories} | website={r.website} | product_url={r.product_url} | description={r.description[:500]}"
             for r in results
         )
         response = self.client.responses.create(
@@ -109,7 +128,7 @@ class ShopperAgent:
 
     def _graph_answer(self, query, visual, results):
         context = "\n".join(
-            f"- {r.brand_name} | city={r.city} | categories={r.categories} | website={r.website} | description={r.description[:500]}"
+            f"- source={r.doc_type} | {r.brand_name} | city={r.city} | categories={r.categories} | website={r.website} | product_url={r.product_url} | description={r.description[:500]}"
             for r in results
         )
         if self.graph:

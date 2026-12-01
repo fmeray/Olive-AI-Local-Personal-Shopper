@@ -6,3 +6,4 @@ __pycache__/
 *.py[cod]
 data/*.sqlite3
 data/*.npz
+data/olive_ingest.json
