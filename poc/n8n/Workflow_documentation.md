@@ -72,6 +72,12 @@ The agent system prompt defines this routing policy:
 
 ## 5. Required configuration
 
+For a self-hosted n8n setup, start from
+[`../.env.example`](../.env.example). The workflow still requires matching
+n8n credentials for OpenAI, Pinecone, and Tavily; environment variables do not
+replace those credential objects. `REVENUEBASE_CSV_URL` is read by the HTTP
+Request node and can override the default public CSV location.
+
 Configure n8n credentials for OpenAI (chat and embeddings), Pinecone, and Tavily. The Pinecone index must use:
 
 ```text
