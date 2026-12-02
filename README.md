@@ -16,8 +16,9 @@ accessory brands. This MVP implements the core of the technical specification:
 - brand suggestion intake and password-protected reviewer queue;
 - persistent local SQLite storage for chat, feedback, candidates, and brand previews.
 
-The original n8n workflow remains in [`n8n/Workflow.json`](n8n/Workflow.json) as
-the earlier proof of concept.
+The original n8n workflow remains in [`Round1_PoC_n8n/n8n/Workflow.json`](Round1_PoC_n8n/n8n/Workflow.json)
+as the earlier proof of concept. Its configuration template is
+[`Round1_PoC_n8n/.env.example`](Round1_PoC_n8n/.env.example).
 
 ## Run locally
 
