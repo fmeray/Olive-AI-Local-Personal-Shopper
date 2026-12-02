@@ -12,7 +12,7 @@ def rebuild_local_index():
     settings = get_settings()
     items = enrich(load_catalog(settings.dataset_file))
     store = LocalVectorStore(settings.index_file, Embeddings(settings))
-    store.build(items)
+    store.load_or_build(items)
     pinecone = PineconeStore(settings)
     if pinecone.enabled and store.embedder.client:
         pinecone.upsert(items, store.vectors)

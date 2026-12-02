@@ -14,7 +14,23 @@ class LocalVectorStore:
         self.items = items
         self.vectors = self.embedder.embed([self._text(item) for item in items])
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(self.path, vectors=self.vectors)
+        np.savez_compressed(self.path, vectors=self.vectors, item_ids=np.asarray([item.id for item in items]))
+
+    def load_or_build(self, items) -> bool:
+        """Reuse a vector cache only when it matches the current catalogue."""
+        expected_ids = np.asarray([item.id for item in items])
+        try:
+            with np.load(self.path, allow_pickle=False) as cached:
+                cached_ids = cached["item_ids"]
+                vectors = cached["vectors"]
+            if vectors.ndim == 2 and len(cached_ids) == len(expected_ids) and np.array_equal(cached_ids, expected_ids):
+                self.items = items
+                self.vectors = vectors.astype(np.float32, copy=False)
+                return True
+        except (FileNotFoundError, KeyError, OSError, ValueError):
+            pass
+        self.build(items)
+        return False
 
     def add(self, items) -> None:
         if not items:
@@ -23,7 +39,7 @@ class LocalVectorStore:
         self.items.extend(items)
         self.vectors = np.vstack([self.vectors, new_vectors]) if len(self.vectors) else new_vectors
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(self.path, vectors=self.vectors)
+        np.savez_compressed(self.path, vectors=self.vectors, item_ids=np.asarray([item.id for item in self.items]))
 
     def search(self, query: str, k: int = 8, filters: dict | None = None):
         if not self.items:

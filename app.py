@@ -33,7 +33,7 @@ def runtime():
     items = enrich(load_catalog(settings.dataset_file))
     embedder = Embeddings(settings)
     store = LocalVectorStore(settings.index_file, embedder)
-    store.build(items)
+    store.load_or_build(items)
     pinecone = PineconeStore(settings)
     db = LocalDB(settings.db_file)
     return settings, items, store, ShopperAgent(settings, store, db, pinecone), db, pinecone
