@@ -5,16 +5,20 @@ accessory brands. This MVP implements the core of the technical specification:
 
 - grounded catalogue retrieval using `text-embedding-3-small` when OpenAI is configured;
 - deterministic local-vector fallback so the app runs without external services;
-- bilingual grounded shopper chat with strict catalogue context;
+- bilingual grounded shopper chat with strict catalogue context through a
+  LangGraph `StateGraph`;
+- checkpointed multi-role agent flow (`stylist` and `catalog_tools`) using
+  `MemorySaver`, with LangSmith tracing when configured;
 - batch Firecrawl product extraction persisted to `data/olive_ingest.json`;
 - outfit/inspiration image analysis through the OpenAI vision-capable model;
-- structured recommendation cards and live brand website previews;
+- structured recommendation cards with non-blocking catalogue media;
 - conversational personal-shopper behavior with a warm opening greeting;
 - brand suggestion intake and password-protected reviewer queue;
 - persistent local SQLite storage for chat, feedback, candidates, and brand previews.
 
-The original n8n workflow remains in [`n8n/Workflow.json`](n8n/Workflow.json) as
-the earlier proof of concept.
+The original n8n workflow remains in [`Round1_PoC_n8n/n8n/Workflow.json`](Round1_PoC_n8n/n8n/Workflow.json)
+as the earlier proof of concept. Its configuration template is
+[`Round1_PoC_n8n/.env.example`](Round1_PoC_n8n/.env.example).
 
 ## Run locally
 
@@ -50,11 +54,25 @@ The job geocodes brands, extracts products with Firecrawl, embeds brands and
 products, upserts them to Pinecone when configured, and writes the portable
 local product export to `data/olive_ingest.json`.
 
+To enrich products directly from brand vectors already stored in Pinecone,
+run the idempotent 14-day refresh job:
+
+```bash
+python3 -m olive.enrich_products
+python3 -m olive.enrich_products --force
+```
+
+The same job is available from the authenticated **Reviewer drawer** in the
+main app. It writes deterministic `prod::<brand>::<hash>` vector IDs, so
+re-running it updates existing products instead of creating duplicates.
+
 Brand website screenshots, logos, and OG images are not stored as vector
-documents. They are cached in the `brand_snapshots` table in
-`data/olive.sqlite3` for 30 days, with Streamlit's one-hour cache providing a
-fast in-process layer. This prevents repeated Firecrawl calls across app
-restarts while keeping presentation assets separate from text RAG.
+documents. Lookbook cards render direct catalogue media only, so website
+scraping cannot block chat rendering. When a user opens a product detail
+dialog, Olive may fetch a missing brand preview and cache it in the
+`brand_snapshots` table in `data/olive.sqlite3` for 30 days. Streamlit's
+one-hour cache provides a fast in-process layer while keeping presentation
+assets separate from text RAG.
 
 ## Docker (optional)
 
@@ -77,10 +95,10 @@ docker run --env-file .env \
 ```
 
 The app loads and indexes the dataset on first startup. If the CSV changes,
-restart the container; the local vector index is rebuilt during startup. When
-`PINECONE_API_KEY` is configured, startup also creates `PINECONE_INDEX_NAME`
-if missing and upserts the catalogue embeddings into it. Use
-`PINECONE_DIMENSION=1536`, matching `text-embedding-3-small`.
+restart the container; the local vector index is rebuilt during startup.
+Pinecone synchronization is handled by the ingestion workflow rather than
+blocking the Streamlit UI startup. Use `PINECONE_DIMENSION=1536`, matching
+`text-embedding-3-small`.
 
 If Pinecone is not visible after startup, rebuild/restart the container so the
 current code and `.env` are loaded, then check the sidebar's `Pinecone:` status.

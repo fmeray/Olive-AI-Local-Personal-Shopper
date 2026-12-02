@@ -308,7 +308,7 @@
     },
     {
       "parameters": {
-        "url": "https://raw.githubusercontent.com/fmeray/Olive-AI-Local-Personal-Shopper/main/data/FashionBrandsBerlin-RevenueBase.csv",
+            "url": "={{ $env.REVENUEBASE_CSV_URL || 'https://raw.githubusercontent.com/fmeray/Olive-AI-Local-Personal-Shopper/main/data/FashionBrandsBerlin-RevenueBase.csv' }}",
         "options": {
           "response": {
             "response": {

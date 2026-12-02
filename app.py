@@ -3,12 +3,13 @@ from __future__ import annotations
 import base64
 import html
 import json
+from uuid import uuid4
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 import streamlit as st
 
-from olive.agent import SYSTEM_PROMPT, ShopperAgent
+from olive.agent import ShopperAgent
 from olive.catalog import load_catalog
 from olive.config import get_settings
 from olive.db import LocalDB
@@ -32,18 +33,15 @@ def runtime():
     items = enrich(load_catalog(settings.dataset_file))
     embedder = Embeddings(settings)
     store = LocalVectorStore(settings.index_file, embedder)
-    store.build(items)
+    store.load_or_build(items)
     pinecone = PineconeStore(settings)
-    if pinecone.enabled and embedder.client:
-        pinecone.upsert(items, store.vectors)
     db = LocalDB(settings.db_file)
-    return settings, items, store, ShopperAgent(settings, store, db), db, pinecone
+    return settings, items, store, ShopperAgent(settings, store, db, pinecone), db, pinecone
 
 
 def _initialise_session() -> None:
     if "messages" not in st.session_state:
         st.session_state.messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
             {
                 "role": "assistant",
                 "content": (
@@ -52,6 +50,7 @@ def _initialise_session() -> None:
                 ),
             },
         ]
+    st.session_state.setdefault("thread_id", f"streamlit-{uuid4().hex}")
     if "last_results" not in st.session_state:
         st.session_state.last_results = []
     st.session_state.setdefault("recently_viewed", [])
@@ -70,6 +69,35 @@ def _initialise_session() -> None:
         seen_messages.add(fingerprint)
         cleaned_messages.append(message)
     st.session_state.messages = cleaned_messages
+
+
+@st.dialog("Reviewer drawer", width="large")
+def reviewer_drawer(settings, pinecone) -> None:
+    """Run the opt-in Pinecone product enrichment job from the UI."""
+    st.caption("Enrich products from brand URLs already stored in Pinecone.")
+    password = st.text_input(
+        "Reviewer password",
+        type="password",
+        key="app_reviewer_password",
+        placeholder="Enter the configured reviewer password",
+    )
+    if password != settings.reviewer_password:
+        st.info("Enter the configured reviewer password to continue.", icon=":material/lock:")
+        return
+
+    st.caption(f"Pinecone: {pinecone.status}")
+    force = st.checkbox("Re-scrape brands updated within the last 14 days", key="enrich_force")
+    if st.button("Enrich catalog products", type="primary", icon=":material/auto_awesome:"):
+        from olive.enrich_products import enrich_products
+
+        with st.status("Enriching products…", expanded=True) as status:
+            try:
+                summary = enrich_products(force=force)
+                st.json(summary)
+                status.update(label="Catalog enrichment complete", state="complete")
+            except Exception as exc:
+                status.update(label="Catalog enrichment failed", state="error")
+                st.error(str(exc), icon=":material/error:")
 
 
 def _render_image_content(content: list[dict]) -> None:
@@ -112,6 +140,8 @@ def product_detail(item) -> None:
     title = _item_value(item, "product_name") or _item_value(item, "brand_name", "Olive pick")
     brand = _item_value(item, "brand_name", "Independent label")
     image_url = _item_visual(item)
+    if not image_url:
+        image_url = get_brand_snapshot(_item_value(item, "website")).get("image_url", "")
     if image_url:
         st.image(image_url, width="stretch", alt=f"{title} product image")
     st.badge(brand, icon=":material/verified:", color="green")
@@ -240,11 +270,13 @@ def get_brand_snapshot(website_url: str) -> dict[str, str]:
 
 
 def _item_visual(item) -> str:
-    direct = _first_url(_item_value(item, "image_url"), _item_value(item, "og_image"))
-    if direct:
-        return direct
-    snapshot = get_brand_snapshot(_item_value(item, "website"))
-    return snapshot.get("image_url", "")
+    """Return only catalogue media; never scrape while rendering cards.
+
+    Brand snapshots remain available in the detail dialog, where the user has
+    explicitly requested more information. Fetching them here made one slow
+    website block the entire chat/lookbook rerun.
+    """
+    return _first_url(_item_value(item, "image_url"), _item_value(item, "og_image"))
 
 
 def _one_line(value: str, limit: int = 92) -> str:
@@ -291,7 +323,9 @@ def _handle_chat_submission(chat_prompt, agent: ShopperAgent, db: LocalDB, chat_
         try:
             with chat_left:
                 with st.chat_message("assistant", avatar=":material/local_florist:"):
-                    answer = st.write_stream(agent.answer_stream(list(st.session_state.messages)))
+                    answer = st.write_stream(
+                        agent.answer_stream(content, thread_id=st.session_state.thread_id)
+                    )
             results = agent.last_results
             tools = getattr(agent, "last_tools", [])
             # A clarification turn should not erase the previous lookbook.
@@ -305,7 +339,7 @@ def _handle_chat_submission(chat_prompt, agent: ShopperAgent, db: LocalDB, chat_
 
     if answer:
         st.session_state.messages.append({"role": "assistant", "content": answer})
-    db.log_chat("streamlit-session", "de", st.session_state.messages, tools, "gpt-4o-mini")
+    db.log_chat(st.session_state.thread_id, "de", st.session_state.messages, tools, "gpt-4o-mini")
     st.rerun()
 
 
@@ -351,6 +385,8 @@ with st.container(horizontal=True, vertical_alignment="center"):
     st.markdown("# :green[:material/local_florist:] Olive")
     st.badge("Berlin · DE", icon=":material/location_on:", color="green")
     st.badge("Bilingual", icon=":material/language:", color="blue")
+    if st.button("Reviewer drawer", icon=":material/admin_panel_settings:"):
+        reviewer_drawer(settings, pinecone)
 
 st.caption("Independent German fashion, edited with instinct — not endless scrolling.")
 

@@ -3,7 +3,7 @@
 Olive is a Streamlit application for discovering independent German fashion
 brands and products. The current MVP combines a local catalogue, optional
 OpenAI embeddings, local vector retrieval, optional Pinecone synchronization,
-Firecrawl enrichment, SQLite persistence, and a chat-based shopping UI.
+Firecrawl enrichment, SQLite persistence, and a checkpointed LangGraph chat UI.
 
 ## System overview
 
@@ -19,24 +19,28 @@ Firecrawl enrichment, SQLite persistence, and a chat-based shopping UI.
        Chat + images          Lookbook cards       Reviewer page
              |                      |                      |
              v                      v                      v
-       ShopperAgent       Brand snapshot cache      LocalDB / SQLite
-             |                      |
-             +----------+-----------+
-                        |
-                 OpenAI wrapped client
-                        |
-             +----------+-----------+
-             |                      |
-             v                      v
-       Chat / vision             Embeddings
-             |                      |
-             v                      v
-        Catalog tools       LocalVectorStore
-                                    |
-                         +----------+----------+
-                         |                     |
-                         v                     v
-                  Local NumPy search       Pinecone sync
+       ShopperAgent       Direct media only       LocalDB / SQLite
+             |               in card render
+             v                      |
+       LangGraph StateGraph         +--> detail dialog -> snapshot cache
+             |
+       +-----+-----------------------------+
+       |                                   |
+       v                                   v
+   stylist node                    catalog_tools node
+       |                                   |
+       +---------- tools_condition <-------+
+       |
+       v
+   MemorySaver checkpoint
+       |
+       v
+   ChatOpenAI gpt-4o-mini + LangSmith node tracing
+
+       search_catalog -> LocalVectorStore -> grounded results
+       submit_brand  -> SQLite candidate queue
+
+       Embeddings -> LocalVectorStore -> optional Pinecone sync
 
 Batch path:
 
@@ -59,7 +63,9 @@ The Streamlit entry point. It is responsible for:
 
 The lookbook is stored in `st.session_state.last_results`. A new turn only
 replaces it when the agent returns catalog results, so a clarification question
-does not make the previous lookbook disappear.
+does not make the previous lookbook disappear. Each browser session receives a
+stable LangGraph `thread_id`; the graph checkpoint, rather than the UI list,
+owns the conversation history.
 
 The `+` attachment control supports image uploads and, depending on the
 browser/device, camera capture. Uploaded images are converted to data URLs for
@@ -90,31 +96,29 @@ endpoint.
 
 ### `olive/agent.py`
 
-`ShopperAgent` runs the conversational tool loop with `gpt-4o-mini`.
+`ShopperAgent` is a LangGraph `StateGraph` using `MessagesState` and a
+`MemorySaver` checkpointer. The model autonomously decides whether to respond,
+ask a clarification, search, submit a brand, or continue after a tool call.
+Python does not implement slot filling or scripted questions.
 
-The loop is:
+The graph is:
 
 ```text
-conversation + latest user turn
-        |
-        v
-OpenAI tool-capable completion
-        |
-        +-- search_catalog -> local vector search -> structured results
-        |
-        +-- submit_brand   -> SQLite candidate queue
-        |
-        v
-final streamed Olive response
+START -> stylist -> tools_condition -> END
+                    |
+                    +-> catalog_tools -> stylist
 ```
 
-The system prompt enforces Olive's bilingual, fashion-savvy persona and
-catalog grounding. The agent only recommends items returned by
-`search_catalog`.
+The `stylist` node invokes `ChatOpenAI(model="gpt-4o-mini")` with the persona
+and grounding policy. The separate `catalog_tools` node is a `ToolNode` that
+exposes `search_catalog` and `submit_brand`. The modular role boundary makes it
+possible to add curator or concierge roles without replacing the persistence
+and UI contract.
 
-The application currently uses a custom OpenAI tool loop. LangGraph and
-LangChain packages are present as project dependencies, but the active MVP
-chat path is not yet represented as a LangGraph state graph.
+`answer_stream()` uses LangGraph message streaming so tool messages are not
+shown to the customer. `thread_id`, run names, tags, and role metadata are
+passed in the graph config. When LangSmith tracing is enabled, LangGraph nodes
+and model/tool runs are traced under the configured project.
 
 ### `olive/catalog.py` and `olive/models.py`
 
@@ -128,6 +132,22 @@ Important fields include:
 - brand, city, website, categories, and description;
 - product name, price, currency-derived EUR price, product URL, and image URL;
 - latitude and longitude for future location features.
+
+### `olive/enrich_products.py`
+
+This is the idempotent product-refresh path. It lists and fetches Pinecone
+vectors, selects `doc_type="brand"` records with valid URLs whose
+`scraped_at` is older than 14 days, then performs one rate-limited Firecrawl
+structured scrape per eligible brand. Products are normalized, embedded with
+`text-embedding-3-small`, and upserted with deterministic IDs. Successful
+runs update the parent brand's `scraped_at` and `product_count` metadata.
+
+It can run from the CLI or the password-gated Reviewer drawer:
+
+```bash
+python3 -m olive.enrich_products
+python3 -m olive.enrich_products --force
+```
 
 ## Ingestion and RAG
 
@@ -167,10 +187,12 @@ OpenAI embedding path.
 
 ### Pinecone
 
-`PineconeStore` creates the configured index if it does not exist and
-synchronizes catalogue vectors and metadata. Pinecone is currently a storage
-and synchronization adapter; the active `search_catalog` implementation uses
-the local vector store rather than querying Pinecone directly.
+`PineconeStore` creates the configured index if it does not exist and can
+synchronize catalogue vectors and metadata through the ingestion workflow.
+Pinecone is currently a storage and synchronization adapter; the active
+`search_catalog` implementation uses the local vector store rather than
+querying Pinecone directly. The Streamlit app does not upsert the full
+catalogue during UI startup, which keeps first render responsive.
 
 ## Firecrawl data and caching
 
@@ -184,9 +206,14 @@ on the next app startup.
 
 ### Brand website previews
 
-The lookbook calls `get_brand_snapshot()` when a brand or product has no direct
-image. The function tries Firecrawl screenshot/branding data first and falls
-back to website OG-image metadata.
+The lookbook renders direct catalogue/product media only. It does not scrape
+websites while cards are being built, so a slow brand website cannot block the
+chat or shadow the lookbook during a Streamlit rerun. If a card has no direct
+image, the UI shows a lightweight placeholder.
+
+`get_brand_snapshot()` is called lazily only when the user opens the product
+detail dialog. The function tries Firecrawl screenshot/branding data first and
+falls back to website OG-image metadata.
 
 Preview data is not embedded as normal RAG text. Instead it is persisted in the
 `brand_snapshots` SQLite table:
@@ -302,7 +329,6 @@ external provider.
 
 ## Known boundaries and next improvements
 
-- Convert the custom agent loop to an explicit LangGraph state graph.
 - Query Pinecone directly in production, with local vectors as a fallback.
 - Make ingestion incremental using website/product hashes.
 - Trigger approved-brand ingestion from the reviewer workflow.
