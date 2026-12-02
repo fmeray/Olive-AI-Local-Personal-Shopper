@@ -57,7 +57,13 @@ class PineconeStore:
             self.index.upsert(vectors=records[start : start + batch_size], namespace=self.settings.pinecone_namespace or "")
         return len(records)
 
-    def query(self, vector, top_k=8):
+    def query(self, vector, top_k=8, filter: dict | None = None):
         if not self.index:
             return []
-        return self.index.query(vector=vector.tolist(), top_k=top_k, include_metadata=True, namespace=self.settings.pinecone_namespace or "")
+        return self.index.query(
+            vector=vector.tolist(),
+            top_k=top_k,
+            include_metadata=True,
+            namespace=self.settings.pinecone_namespace or "",
+            filter=filter,
+        )

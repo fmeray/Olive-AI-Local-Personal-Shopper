@@ -34,6 +34,8 @@ class LocalVectorStore:
         results = []
         for index in ranked:
             item = self.items[int(index)]
+            if filters and filters.get("doc_type") and item.doc_type != filters["doc_type"]:
+                continue
             if filters and filters.get("city") and filters["city"].lower() not in item.city.lower():
                 continue
             if filters and filters.get("max_price") and item.price_eur and item.price_eur > filters["max_price"]:
