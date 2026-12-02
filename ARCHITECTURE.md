@@ -40,12 +40,49 @@ Firecrawl enrichment, SQLite persistence, and a checkpointed LangGraph chat UI.
        search_catalog -> LocalVectorStore -> grounded results
        submit_brand  -> SQLite candidate queue
 
-       Embeddings -> LocalVectorStore -> optional Pinecone sync
+       Embeddings -> LocalVectorStore cache
+                         |
+                         +-> Pinecone product/brand retrieval
 
-Batch path:
+MVP data paths:
 
-CSV -> pgeocode -> Firecrawl products -> embeddings -> local export + Pinecone
+CSV + olive_ingest.json -> geocode -> local catalogue -> warm vector cache
+Pinecone brands -> Reviewer enrichment -> Firecrawl -> embeddings -> products
 ```
+
+## End-to-end MVP process
+
+### Startup
+
+1. Streamlit loads settings and the approved CSV plus `data/olive_ingest.json`.
+2. Postal codes are enriched with cached geocoding results.
+3. The local vector store calls `load_or_build()`. Matching catalogue IDs reuse
+   the warm NumPy cache; changed catalogues are embedded and saved.
+4. Pinecone is connected when configured, but the full catalogue is not
+   upserted during UI startup.
+5. The LangGraph agent and its in-process `MemorySaver` are created as cached
+   runtime resources.
+
+### Customer request
+
+1. Streamlit assigns the browser session a stable `thread_id` and accepts text
+   and optional image attachments.
+2. The latest user message enters the LangGraph `stylist` node.
+3. The model autonomously responds or calls `search_catalog`.
+4. Retrieval embeds the search text, searches Pinecone products first, and
+   falls back to brands or the local vector store when needed.
+5. The graph returns a grounded streamed response; tool payloads stay hidden
+   from the customer.
+6. Returned products update the lookbook. Existing results remain visible when
+   Olive asks a clarification question.
+
+### Product enrichment
+
+Product discovery is deliberately outside the customer request path. A
+reviewer starts `olive.enrich_products` from the Reviewer drawer or CLI. The
+job reads brand URLs from Pinecone, skips brands scraped within 14 days, calls
+Firecrawl once per eligible brand, embeds normalized products, upserts
+deterministic product IDs, and updates the parent brand metadata.
 
 ## Main components
 
@@ -120,6 +157,12 @@ shown to the customer. `thread_id`, run names, tags, and role metadata are
 passed in the graph config. When LangSmith tracing is enabled, LangGraph nodes
 and model/tool runs are traced under the configured project.
 
+For retrieval, `search_catalog` embeds the request once and queries Pinecone
+product vectors first. It applies optional city and maximum-price metadata
+filters. If no product vectors match, it queries brand vectors. If Pinecone is
+unavailable, the same product-first/brand-fallback policy runs against the
+local vector store. Normal chat never performs live Firecrawl scraping.
+
 ### `olive/catalog.py` and `olive/models.py`
 
 `load_catalog()` reads the CSV into `CatalogItem` records. It also reads
@@ -149,6 +192,20 @@ python3 -m olive.enrich_products
 python3 -m olive.enrich_products --force
 ```
 
+The same operation is available behind the password-gated **Reviewer drawer**
+in `app.py`. The drawer is an explicit operational action; enrichment is not
+run during normal app startup or customer chat.
+
+### Round 1 n8n PoC
+
+The earlier workflow is preserved under `Round1_PoC_n8n/`. It is a separate
+proof-of-concept ingestion and chat path and is not imported by the MVP.
+Import [`Round1_PoC_n8n/n8n/Workflow.json`](Round1_PoC_n8n/n8n/Workflow.json)
+into n8n, create the OpenAI, Pinecone, and Tavily credentials, and use
+[`Round1_PoC_n8n/.env.example`](Round1_PoC_n8n/.env.example) as the environment
+template for self-hosted n8n. The PoC uses the same `mvp-olive` index but has
+its own workflow memory and agent behavior.
+
 ## Ingestion and RAG
 
 ### Batch ingestion
@@ -177,9 +234,12 @@ profiles.
 ### Local retrieval
 
 `LocalVectorStore` creates a NumPy matrix for the loaded catalogue. At runtime,
-`app.py` builds this index from the CSV plus `olive_ingest.json`. Queries are
-embedded and ranked with a cosine-like dot product. City and maximum-price
-filters are applied after ranking.
+`app.py` loads the CSV plus `olive_ingest.json`, then calls
+`load_or_build()`. The cache stores both vectors and catalogue IDs; unchanged
+catalogues reuse `data/olive_vectors.npz` without another bulk embedding call.
+When IDs change, the matrix is rebuilt and the cache is replaced. Queries are
+embedded and ranked with a cosine-like dot product. City, price, and document
+type filters are applied during ranking.
 
 If OpenAI is unavailable, a deterministic local hash embedding is used so the
 application can still start for demos. Its semantic quality is lower than the
@@ -189,10 +249,11 @@ OpenAI embedding path.
 
 `PineconeStore` creates the configured index if it does not exist and can
 synchronize catalogue vectors and metadata through the ingestion workflow.
-Pinecone is currently a storage and synchronization adapter; the active
-`search_catalog` implementation uses the local vector store rather than
-querying Pinecone directly. The Streamlit app does not upsert the full
-catalogue during UI startup, which keeps first render responsive.
+Pinecone is the preferred runtime retrieval store when configured. The active
+`search_catalog` implementation queries product vectors first and brand vectors
+only as a fallback. The Streamlit app does not upsert the full catalogue during
+UI startup, which keeps first render responsive. The local vector store remains
+the offline fallback.
 
 ## Firecrawl data and caching
 
@@ -248,9 +309,9 @@ Generated local artifacts are ignored by Git:
 - `data/olive_vectors.npz`;
 - `data/olive_ingest.json`.
 
-The current app rebuilds the local vector matrix at startup and does not load
-`olive_vectors.npz` as a warm cache. It is therefore safe to delete, although
-it will be regenerated.
+The app reuses `olive_vectors.npz` when its stored catalogue IDs match the
+current catalogue. It is safe to delete, although it will be regenerated on
+the next startup.
 
 ## Reviewer workflow
 
@@ -268,9 +329,10 @@ SQLite candidates(status="new")
 ```
 
 The page is protected by `REVIEWER_PASSWORD`. The current reviewer workflow
-updates candidate status and notes. Product extraction and Pinecone ingestion
-for approved candidates remain batch-oriented rather than being triggered
-directly by the Approve button.
+updates candidate status and notes. Product enrichment is an explicit
+operational action available from the main app's Reviewer drawer or the
+`olive.enrich_products` CLI; approval itself does not block on Firecrawl or
+embedding work.
 
 ## Observability
 
@@ -329,11 +391,8 @@ external provider.
 
 ## Known boundaries and next improvements
 
-- Query Pinecone directly in production, with local vectors as a fallback.
 - Make ingestion incremental using website/product hashes.
-- Trigger approved-brand ingestion from the reviewer workflow.
 - Download and version preview assets if remote screenshot URLs are unstable.
-- Load `olive_vectors.npz` when the catalogue has not changed to avoid startup
-  re-embedding costs.
+- Add durable production checkpoint storage instead of in-process `MemorySaver`.
 - Add automated tests for ingestion, tool grounding, cache expiry, and image
   attachment handling.
