@@ -19,6 +19,7 @@ class CatalogItem:
     product_url: str = ""
     image_url: str = ""
     og_image: str = ""
+    logo_url: str = ""
     latitude: float | None = None
     longitude: float | None = None
     score: float = 0.0

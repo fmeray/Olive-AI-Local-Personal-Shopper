@@ -70,6 +70,7 @@ class FirecrawlService:
                     categories=brand.categories,
                     product_name=f"Live catalogue from {brand.brand_name}",
                     product_url=brand.website,
+                    logo_url=brand.logo_url,
                 ))
             except Exception:
                 # A blocked or rate-limited website should not break the shopper turn.

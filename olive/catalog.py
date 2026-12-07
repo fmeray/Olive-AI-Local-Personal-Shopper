@@ -35,6 +35,7 @@ def load_catalog(path: Path) -> list[CatalogItem]:
             id=item_id, doc_type="brand", brand_name=brand, website=website,
             city=city, postal_code=postal, country_code=_first(row, "COUNTRY_CODE_ORG") or "DE",
             description=description, categories=categories,
+            logo_url=_first(row, "LOGO_URL_ORG"),
             price_range=_first(row, "REVENUE_RANGE_ORG"),
         ))
 
@@ -64,6 +65,7 @@ def load_catalog(path: Path) -> list[CatalogItem]:
                     product_url=product.get("product_url", ""),
                     image_url=product.get("image_url", ""),
                     og_image=product.get("og_image", "") or brand.og_image,
+                    logo_url=brand.logo_url,
                 ))
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             pass

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import re
 from uuid import uuid4
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
@@ -100,7 +101,54 @@ def reviewer_drawer(settings, pinecone) -> None:
                 st.error(str(exc), icon=":material/error:")
 
 
+def _text_without_images(text: str) -> str:
+    """Prevent model-emitted image markdown from rendering in the conversation."""
+    text = re.sub(r"!\[[^]]*\]\([^)]*\)", "", text)
+    text = re.sub(r"<img\b[^>]*>", "", text, flags=re.IGNORECASE)
+    return "\n".join(
+        line for line in text.splitlines()
+        if not re.fullmatch(r"\s*(?:[-*+•◦○o]|\d+[.)])\s*", line)
+    )
+
+
+def _stream_without_images(chunks):
+    """Stream assistant text while withholding incomplete image markup."""
+    buffer = ""
+    for chunk in chunks:
+        buffer += chunk
+        while buffer:
+            starts = [position for position in (buffer.find("!["), buffer.lower().find("<img")) if position >= 0]
+            if not starts:
+                if len(buffer) <= 64:
+                    break
+                yield buffer[:-64]
+                buffer = buffer[-64:]
+                break
+
+            start = min(starts)
+            if start:
+                yield buffer[:start]
+                buffer = buffer[start:]
+                continue
+
+            if buffer.startswith("!["):
+                match = re.match(r"!\[[^]]*\]\([^)]*\)", buffer)
+                if match:
+                    buffer = buffer[match.end():]
+                    continue
+            else:
+                end = buffer.find(">")
+                if end >= 0:
+                    buffer = buffer[end + 1:]
+                    continue
+            break
+
+    if buffer:
+        yield _text_without_images(buffer)
+
+
 def _render_image_content(content: list[dict]) -> None:
+    """Show only images explicitly uploaded by the user."""
     for part in content:
         if part.get("type") != "image_url":
             continue
@@ -120,14 +168,15 @@ def _render_messages(container, db: LocalDB) -> None:
             avatar = ":material/local_florist:" if message["role"] == "assistant" else ":material/person:"
             with st.chat_message(message["role"], avatar=avatar):
                 if isinstance(content, str):
-                    st.markdown(content)
+                    st.markdown(_text_without_images(content))
                 elif isinstance(content, list):
                     text = "\n".join(
                         part.get("text", "") for part in content if part.get("type") == "text"
                     )
                     if text:
-                        st.markdown(text)
-                    _render_image_content(content)
+                        st.markdown(_text_without_images(text))
+                    if message["role"] == "user":
+                        _render_image_content(content)
                 if message["role"] == "assistant" and index > 0:
                     rating = st.feedback("thumbs", key=f"feedback-{index}")
                     if rating is not None and rating != st.session_state.feedback.get(str(index)):
@@ -139,11 +188,6 @@ def _render_messages(container, db: LocalDB) -> None:
 def product_detail(item) -> None:
     title = _item_value(item, "product_name") or _item_value(item, "brand_name", "Olive pick")
     brand = _item_value(item, "brand_name", "Independent label")
-    image_url = _item_visual(item)
-    if not image_url:
-        image_url = get_brand_snapshot(_item_value(item, "website")).get("image_url", "")
-    if image_url:
-        st.image(image_url, width="stretch", alt=f"{title} product image")
     st.badge(brand, icon=":material/verified:", color="green")
     st.subheader(title, divider=False)
     st.markdown(f"**{_catalog_price(item)}**")
@@ -324,8 +368,11 @@ def _handle_chat_submission(chat_prompt, agent: ShopperAgent, db: LocalDB, chat_
             with chat_left:
                 with st.chat_message("assistant", avatar=":material/local_florist:"):
                     answer = st.write_stream(
-                        agent.answer_stream(content, thread_id=st.session_state.thread_id)
+                        _stream_without_images(
+                            agent.answer_stream(content, thread_id=st.session_state.thread_id)
+                        )
                     )
+                    answer = _text_without_images(answer)
             results = agent.last_results
             tools = getattr(agent, "last_tools", [])
             # A clarification turn should not erase the previous lookbook.
@@ -358,11 +405,9 @@ def _render_lookbook(items) -> None:
         with cards.container(border=True):
             brand = _item_value(item, "brand_name", "Independent label")
             title = _item_value(item, "product_name") or brand
-            image_url = _item_visual(item)
-            if image_url:
-                st.image(image_url, width="stretch", alt=f"{title} product image")
-            else:
-                st.caption("Brand visual coming soon")
+            logo_url = _item_value(item, "logo_url")
+            if logo_url:
+                st.image(logo_url, width=72, alt=f"{brand} logo")
             st.badge(brand, icon=":material/verified:", color="green")
             st.markdown(f"**{title}**")
             description = _item_value(item, "description") or _item_value(item, "categories") or "Independent German label"

@@ -140,6 +140,7 @@ def ingest(local_only: bool = False) -> dict:
             product_url=product.product_url,
             image_url=product.image_url or item.og_image,
             og_image=item.og_image,
+            logo_url=item.logo_url,
         ))
 
     # Keep Pinecone in sync when credentials are available. The local export
