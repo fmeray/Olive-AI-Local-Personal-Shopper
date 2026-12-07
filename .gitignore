@@ -7,4 +7,4 @@ __pycache__/
 data/*.sqlite3
 data/*.npz
 data/olive_ingest.json
-data/FashionBrandsBerlin-RevenueBase.csv
+data/*.csv
