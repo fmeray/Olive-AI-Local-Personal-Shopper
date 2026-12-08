@@ -8,3 +8,6 @@ data/*.sqlite3
 data/*.npz
 data/olive_ingest.json
 data/*.csv
+data/*.sqlite3-*
+.pytest_cache/
+.ruff_cache/

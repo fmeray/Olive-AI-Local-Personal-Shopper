@@ -21,3 +21,15 @@ backgroundColor = "#eef0e5"
 secondaryBackgroundColor = "#e5e8d9"
 textColor = "#20231b"
 primaryColor = "#66752f"
+
+[server]
+headless = true
+maxUploadSize = 10
+enableXsrfProtection = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+showErrorDetails = "none"
+toolbarMode = "minimal"

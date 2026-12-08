@@ -1,12 +1,10 @@
+"""Olive Streamlit entry point: shopper chat plus lookbook."""
+
 from __future__ import annotations
 
 import base64
-import html
-import json
 import re
 from uuid import uuid4
-from urllib.parse import urljoin
-from urllib.request import Request, urlopen
 
 import streamlit as st
 
@@ -17,7 +15,15 @@ from olive.db import LocalDB
 from olive.embeddings import Embeddings
 from olive.geocode import enrich
 from olive.pinecone_store import PineconeStore
+from olive.utils import get_logger
 from olive.vector_store import LocalVectorStore
+
+log = get_logger("olive.app")
+GREETING = (
+    "Hey, I'm Olive — your shortcut to Berlin's best independent labels. "
+    "Tell me what you're hunting for, or drop an outfit pic."
+)
+_GERMAN_HINTS = re.compile(r"\b(ich|und|nicht|eine?n?|der|die|das|für|mit|suche|bitte|unter)\b", re.IGNORECASE)
 
 
 st.set_page_config(
@@ -28,48 +34,31 @@ st.set_page_config(
 )
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner="Loading the Olive catalogue…")
 def runtime():
     settings = get_settings()
+    if not settings.has_openai:
+        raise RuntimeError("OPENAI_API_KEY is not configured.")
+    if settings.is_production and not settings.reviewer_enabled:
+        log.warning("REVIEWER_PASSWORD is unset or default; reviewer tools are disabled in production.")
     items = enrich(load_catalog(settings.dataset_file))
-    embedder = Embeddings(settings)
-    store = LocalVectorStore(settings.index_file, embedder)
+    store = LocalVectorStore(settings.index_file, Embeddings(settings))
     store.load_or_build(items)
     pinecone = PineconeStore(settings)
     db = LocalDB(settings.db_file)
-    return settings, items, store, ShopperAgent(settings, store, db, pinecone), db, pinecone
+    purged = db.purge_chat_logs(settings.chat_log_retention_days)
+    if purged:
+        log.info("Purged %d chat logs older than %d days", purged, settings.chat_log_retention_days)
+    log.info("Olive ready: %d catalogue records, Pinecone %s", len(items), pinecone.status)
+    return settings, ShopperAgent(settings, store, db, pinecone), db, pinecone
 
 
 def _initialise_session() -> None:
-    if "messages" not in st.session_state:
-        st.session_state.messages = [
-            {
-                "role": "assistant",
-                "content": (
-                    "Hey, I'm Olive — your shortcut to Berlin's best independent labels. "
-                    "Tell me what you're hunting for, or drop an outfit pic."
-                ),
-            },
-        ]
+    st.session_state.setdefault("messages", [{"role": "assistant", "content": GREETING}])
     st.session_state.setdefault("thread_id", f"streamlit-{uuid4().hex}")
-    if "last_results" not in st.session_state:
-        st.session_state.last_results = []
+    st.session_state.setdefault("last_results", [])
     st.session_state.setdefault("recently_viewed", [])
     st.session_state.setdefault("feedback", {})
-    # Remove this key from sessions created by the former quick-filter UI.
-    st.session_state.pop("style_filters", None)
-
-    # Older app runs could render and persist the same assistant response twice.
-    # Clean those duplicate turns once when the session is restored.
-    cleaned_messages = []
-    seen_messages = set()
-    for message in st.session_state.messages:
-        fingerprint = (message.get("role"), str(message.get("content", "")))
-        if fingerprint in seen_messages:
-            continue
-        seen_messages.add(fingerprint)
-        cleaned_messages.append(message)
-    st.session_state.messages = cleaned_messages
 
 
 @st.dialog("Reviewer drawer", width="large")
@@ -82,7 +71,10 @@ def reviewer_drawer(settings, pinecone) -> None:
         key="app_reviewer_password",
         placeholder="Enter the configured reviewer password",
     )
-    if password != settings.reviewer_password:
+    if not settings.reviewer_enabled:
+        st.warning("Reviewer tools are disabled until REVIEWER_PASSWORD is set.", icon=":material/lock:")
+        return
+    if not settings.check_reviewer_password(password):
         st.info("Enter the configured reviewer password to continue.", icon=":material/lock:")
         return
 
@@ -97,8 +89,9 @@ def reviewer_drawer(settings, pinecone) -> None:
                 st.json(summary)
                 status.update(label="Catalog enrichment complete", state="complete")
             except Exception as exc:
+                log.exception("Catalog enrichment failed")
                 status.update(label="Catalog enrichment failed", state="error")
-                st.error(str(exc), icon=":material/error:")
+                st.error(str(exc), icon=":material/error:")  # reviewer-only, so details are useful
 
 
 def _text_without_images(text: str) -> str:
@@ -157,7 +150,7 @@ def _render_image_content(content: list[dict]) -> None:
             st.image(base64.b64decode(url.split(",", 1)[1]), width=240, alt="Uploaded outfit")
 
 
-def _render_messages(container, db: LocalDB) -> None:
+def _render_messages(container, db: LocalDB, thread_id: str) -> None:
     with container:
         for index, message in enumerate(st.session_state.messages):
             if message.get("role") not in {"user", "assistant"}:
@@ -181,7 +174,7 @@ def _render_messages(container, db: LocalDB) -> None:
                     rating = st.feedback("thumbs", key=f"feedback-{index}")
                     if rating is not None and rating != st.session_state.feedback.get(str(index)):
                         st.session_state.feedback[str(index)] = rating
-                        db.record_feedback("streamlit-session", str(index), rating)
+                        db.record_feedback(thread_id, str(index), rating)
 
 
 @st.dialog("Piece details", width="large")
@@ -240,89 +233,6 @@ def _item_value(item, key: str, default=""):
     return getattr(item, key, item.get(key, default) if isinstance(item, dict) else default)
 
 
-def _first_url(*values: str) -> str:
-    return next((value for value in values if isinstance(value, str) and value.startswith(("https://", "http://"))), "")
-
-
-@st.cache_data(ttl=3600, max_entries=256)
-def get_brand_snapshot(website_url: str) -> dict[str, str]:
-    """Return a persisted Firecrawl snapshot, refreshing only when expired."""
-    if not website_url:
-        return {}
-
-    settings = get_settings()
-    snapshot_db = LocalDB(settings.db_file)
-    snapshot = snapshot_db.get_brand_snapshot(website_url, max_age_seconds=30 * 24 * 60 * 60)
-    if snapshot:
-        return snapshot
-
-    snapshot = {}
-    if settings.firecrawl_api_key:
-        try:
-            from firecrawl import Firecrawl
-
-            client = Firecrawl(api_key=settings.firecrawl_api_key)
-            result = client.scrape(website_url, formats=["screenshot", "branding"])
-            payload = result if isinstance(result, dict) else vars(result)
-            data = payload.get("data", payload)
-            if not isinstance(data, dict):
-                data = vars(data) if hasattr(data, "__dict__") else {}
-            metadata = data.get("metadata", payload.get("metadata", {}))
-            if not isinstance(metadata, dict) and hasattr(metadata, "__dict__"):
-                metadata = vars(metadata)
-            branding = data.get("branding", payload.get("branding", {}))
-            if not isinstance(branding, dict) and hasattr(branding, "__dict__"):
-                branding = vars(branding)
-            snapshot["screenshot_url"] = _first_url(data.get("screenshot"), payload.get("screenshot"))
-            snapshot["og_image"] = _first_url(
-                metadata.get("ogImage"), metadata.get("og:image"), data.get("ogImage")
-            )
-            snapshot["logo_url"] = _first_url(branding.get("logo"), branding.get("logo_url"))
-            snapshot["colors"] = json.dumps(branding.get("colors", {})) if branding.get("colors") else ""
-        except Exception:
-            pass
-
-    # Firecrawl metadata is the preferred source, but this keeps the fallback
-    # useful when an existing deployment has no Firecrawl key yet.
-    if not snapshot.get("og_image"):
-        try:
-            request = Request(website_url, headers={"User-Agent": "Olive/1.0 (+fashion catalogue)"})
-            with urlopen(request, timeout=12) as response:
-                source = response.read(1_000_000).decode("utf-8", errors="ignore")
-            for marker in ('property="og:image"', "property='og:image'", 'name="twitter:image"'):
-                position = source.lower().find(marker)
-                if position < 0:
-                    continue
-                tag_start = source.rfind("<meta", 0, position)
-                tag_end = source.find(">", position)
-                tag = source[tag_start : tag_end + 1]
-                content_marker = "content="
-                content_start = tag.lower().find(content_marker)
-                if content_start >= 0:
-                    quote = tag[content_start + len(content_marker)]
-                    value_start = content_start + len(content_marker) + 1
-                    value_end = tag.find(quote, value_start)
-                    if value_end > value_start:
-                        snapshot["og_image"] = urljoin(website_url, html.unescape(tag[value_start:value_end]))
-                        break
-        except Exception:
-            pass
-    snapshot["image_url"] = _first_url(snapshot.get("og_image"), snapshot.get("screenshot_url"))
-    if snapshot:
-        snapshot_db.save_brand_snapshot(website_url, snapshot)
-    return snapshot
-
-
-def _item_visual(item) -> str:
-    """Return only catalogue media; never scrape while rendering cards.
-
-    Brand snapshots remain available in the detail dialog, where the user has
-    explicitly requested more information. Fetching them here made one slow
-    website block the entire chat/lookbook rerun.
-    """
-    return _first_url(_item_value(item, "image_url"), _item_value(item, "og_image"))
-
-
 def _one_line(value: str, limit: int = 92) -> str:
     text = " ".join(str(value or "").split())
     return text if len(text) <= limit else f"{text[: limit - 1].rstrip()}…"
@@ -343,6 +253,19 @@ def _build_user_content(text: str, uploaded_files) -> str | list[dict]:
     return parts
 
 
+def _loggable(content: str | list[dict]) -> str:
+    """Text-only view of a message: user photos are never persisted."""
+    if isinstance(content, str):
+        return content
+    text = "\n".join(part.get("text", "") for part in content if part.get("type") == "text")
+    images = sum(1 for part in content if part.get("type") == "image_url")
+    return f"{text}\n[{images} image(s) omitted]" if images else text
+
+
+def _detect_language(text: str) -> str:
+    return "de" if len(_GERMAN_HINTS.findall(text)) >= 2 else "en"
+
+
 def _render_submitted_user_message(container, text: str, uploaded_files) -> None:
     with container:
         with st.chat_message("user", avatar=":material/person:"):
@@ -352,41 +275,50 @@ def _render_submitted_user_message(container, text: str, uploaded_files) -> None
                 st.image(uploaded, width=240, alt="Uploaded outfit")
 
 
-def _handle_chat_submission(chat_prompt, agent: ShopperAgent, db: LocalDB, chat_left) -> None:
+def _handle_chat_submission(chat_prompt, agent: ShopperAgent, db: LocalDB, settings, chat_left) -> None:
     """Persist one chat turn, run Olive, and refresh the conversation."""
     uploaded_files = chat_prompt.files or []
-    text = chat_prompt.text or ""
+    text = (chat_prompt.text or "").strip()
     if not text and not uploaded_files:
         return
+    limit = settings.max_upload_mb * 1024 * 1024
+    if any(uploaded.size > limit for uploaded in uploaded_files):
+        st.toast(f"Images must be under {settings.max_upload_mb} MB.", icon=":material/error:")
+        return
 
+    thread_id = st.session_state.thread_id
     content = _build_user_content(text, uploaded_files)
     st.session_state.messages.append({"role": "user", "content": content})
     _render_submitted_user_message(chat_left, text, uploaded_files)
 
+    answer = ""
     with st.status("Styling your shortlist…", expanded=True) as status:
         try:
             with chat_left:
                 with st.chat_message("assistant", avatar=":material/local_florist:"):
                     answer = st.write_stream(
-                        _stream_without_images(
-                            agent.answer_stream(content, thread_id=st.session_state.thread_id)
-                        )
+                        _stream_without_images(agent.answer_stream(content, thread_id=thread_id))
                     )
-                    answer = _text_without_images(answer)
-            results = agent.last_results
-            tools = getattr(agent, "last_tools", [])
+                    answer = _text_without_images(answer if isinstance(answer, str) else "")
+            results = agent.results_for(thread_id)
             # A clarification turn should not erase the previous lookbook.
             if results:
                 st.session_state.last_results = results
             status.update(label="Your edit is ready", state="complete", expanded=False)
-        except Exception as exc:
+        except Exception:
+            log.exception("Agent turn failed for thread %s", thread_id)
             status.update(label="Olive hit a snag", state="error", expanded=True)
-            st.error(str(exc), icon=":material/error:")
-            answer, tools = "", []
+            st.error("Something went wrong on our side. Please try again in a moment.", icon=":material/error:")
 
     if answer:
         st.session_state.messages.append({"role": "assistant", "content": answer})
-    db.log_chat(st.session_state.thread_id, "de", st.session_state.messages, tools, "gpt-4o-mini")
+    try:
+        turn = [{"role": "user", "content": _loggable(content)}]
+        if answer:
+            turn.append({"role": "assistant", "content": answer})
+        db.log_chat(thread_id, _detect_language(text), turn, agent.tools_for(thread_id), settings.openai_chat_model)
+    except Exception:
+        log.exception("Failed to persist chat log")
     st.rerun()
 
 
@@ -423,7 +355,13 @@ def _render_lookbook(items) -> None:
     _render_recently_viewed()
 
 
-settings, catalog, store, agent, db, pinecone = runtime()
+try:
+    settings, agent, db, pinecone = runtime()
+except Exception as exc:
+    log.exception("Olive failed to start")
+    detail = "Please try again later." if get_settings().is_production else str(exc)
+    st.error(f"Olive could not start. {detail}", icon=":material/error:")
+    st.stop()
 _initialise_session()
 
 with st.container(horizontal=True, vertical_alignment="center"):
@@ -439,7 +377,7 @@ chat_left, storefront = st.columns([1.2, 1], gap="large", vertical_alignment="to
 with chat_left:
     st.header("Your personal edit", icon=":material/chat_bubble:")
     st.caption("Tell Olive the mood — or use the + button to add or take a picture.")
-    _render_messages(st.container(), db)
+    _render_messages(st.container(), db, st.session_state.thread_id)
 
 with storefront:
     st.header("The lookbook", icon=":material/style:")
@@ -456,4 +394,4 @@ chat_prompt = st.chat_input(
 )
 
 if chat_prompt is not None:
-    _handle_chat_submission(chat_prompt, agent, db, chat_left)
+    _handle_chat_submission(chat_prompt, agent, db, settings, chat_left)

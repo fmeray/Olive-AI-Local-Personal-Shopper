@@ -1,15 +1,25 @@
-from functools import lru_cache
+"""Typed application settings loaded from the environment and ``.env``."""
+
+from __future__ import annotations
+
+import hmac
 import os
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_REVIEWER_PASSWORD = "change-me"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
+
+    app_env: str = "development"
+    max_upload_mb: int = 10
+    chat_log_retention_days: int = 90
 
     openai_api_key: str | None = None
     openai_chat_model: str = "gpt-4o-mini"
@@ -24,10 +34,7 @@ class Settings(BaseSettings):
     pinecone_metric: str = "cosine"
     tavily_api_key: str | None = None
     firecrawl_api_key: str | None = None
-    cohere_api_key: str | None = None
-    supabase_url: str | None = None
-    supabase_key: str | None = None
-    reviewer_password: str = "change-me"
+    reviewer_password: str = DEFAULT_REVIEWER_PASSWORD
     dataset_path: str = "data/FashionBrandsBerlin-RevenueBase.csv"
     local_db_path: str = "data/olive.sqlite3"
     local_index_path: str = "data/olive_vectors.npz"
@@ -39,6 +46,22 @@ class Settings(BaseSettings):
     langsmith_endpoint: str | None = None
     langsmith_api_key: str | None = None
     langsmith_project: str | None = None
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.lower() in {"prod", "production"}
+
+    @property
+    def reviewer_enabled(self) -> bool:
+        """The reviewer area is locked in production until a real password is set."""
+        return bool(self.reviewer_password) and not (
+            self.is_production and self.reviewer_password == DEFAULT_REVIEWER_PASSWORD
+        )
+
+    def check_reviewer_password(self, candidate: str | None) -> bool:
+        if not candidate or not self.reviewer_enabled:
+            return False
+        return hmac.compare_digest(candidate.encode(), self.reviewer_password.encode())
 
     @property
     def dataset_file(self) -> Path:

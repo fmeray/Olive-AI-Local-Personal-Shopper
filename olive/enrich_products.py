@@ -17,13 +17,15 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
-from urllib.parse import urljoin, urlparse
 
 from pydantic import BaseModel, Field
 
 from .config import get_settings
 from .embeddings import Embeddings
 from .pinecone_store import PineconeStore
+from .utils import as_dict, get_logger, https_url, slugify
+
+log = get_logger(__name__)
 
 
 class ProductItem(BaseModel):
@@ -37,31 +39,6 @@ class ProductItem(BaseModel):
 
 class ProductList(BaseModel):
     products: list[ProductItem] = Field(default_factory=list)
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
-    if hasattr(value, "model_dump"):
-        return value.model_dump()
-    if hasattr(value, "__dict__"):
-        return vars(value)
-    return {}
-
-
-def _valid_url(value: str, base_url: str = "") -> str:
-    if not value:
-        return ""
-    resolved = urljoin(base_url, str(value).strip())
-    parsed = urlparse(resolved)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return ""
-    return resolved.replace("http://", "https://", 1)
-
-
-def _brand_slug(value: str) -> str:
-    slug = "".join(char.lower() if char.isalnum() else "-" for char in value).strip("-")
-    return "-".join(part for part in slug.split("-") if part) or "brand"
 
 
 def _scraped_at(value: Any) -> datetime | None:
@@ -144,8 +121,8 @@ def _extract_products(website: str, settings) -> list[ProductItem]:
         website,
         formats=[{"type": "json", "schema": schema, "prompt": prompt}],
     )
-    payload = _as_dict(result)
-    data = _as_dict(payload.get("data", payload))
+    payload = as_dict(result)
+    data = as_dict(payload.get("data", payload))
     structured = data.get("json", data.get("structuredData", data))
     if isinstance(structured, str):
         structured = json.loads(structured)
@@ -154,8 +131,8 @@ def _extract_products(website: str, settings) -> list[ProductItem]:
     normalized: list[ProductItem] = []
     for product in parsed.products:
         product.product_name = product.product_name.strip()
-        product.product_url = _valid_url(product.product_url, website)
-        product.image_url = _valid_url(product.image_url, website)
+        product.product_url = https_url(product.product_url, website)
+        product.image_url = https_url(product.image_url, website)
         if product.product_name and product.product_url:
             normalized.append(product)
     return normalized
@@ -180,7 +157,7 @@ def enrich_products(force: bool = False, delay_seconds: float = 1.0) -> dict[str
     summary = {"brands_found": len(brands), "brands_skipped": 0, "brands_scraped": 0, "products_upserted": 0, "errors": []}
 
     for brand in brands:
-        website = _valid_url(brand["website"])
+        website = https_url(brand["website"])
         fresh = _scraped_at(brand.get("scraped_at"))
         if not website or (not force and fresh and fresh >= cutoff):
             summary["brands_skipped"] += 1
@@ -192,7 +169,7 @@ def enrich_products(force: bool = False, delay_seconds: float = 1.0) -> dict[str
             records = []
             for product, vector in zip(products, vectors):
                 product_hash = hashlib.sha256(f"{product.product_url}|{product.product_name}".encode()).hexdigest()[:16]
-                product_id = f"prod::{_brand_slug(brand['brand_name'])}::{product_hash}"
+                product_id = f"prod::{slugify(brand['brand_name'])}::{product_hash}"
                 records.append({
                     "id": product_id,
                     "values": vector.tolist(),
@@ -210,6 +187,7 @@ def enrich_products(force: bool = False, delay_seconds: float = 1.0) -> dict[str
             summary["brands_scraped"] += 1
             summary["products_upserted"] += len(records)
         except Exception as exc:  # one broken site must not stop the batch
+            log.warning("Product enrichment failed for %s: %s", brand["brand_name"], exc)
             summary["errors"].append({"brand": brand["brand_name"], "error": str(exc)})
         if delay_seconds > 0:
             time.sleep(delay_seconds)

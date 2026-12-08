@@ -4,20 +4,23 @@ The seed CSV is deliberately read from the container filesystem. Product
 extraction is optional for local/offline demos and requires Firecrawl.
 """
 
+from __future__ import annotations
+
+import argparse
 import json
-from hashlib import sha1
-from pathlib import Path
 from typing import Optional
-from urllib.parse import urljoin, urlparse
 
 from pydantic import BaseModel, Field
 
-from .catalog import load_catalog
+from .catalog import INGEST_EXPORT_NAME, load_catalog, product_id
 from .config import get_settings
 from .embeddings import Embeddings
 from .geocode import enrich
 from .models import CatalogItem
 from .pinecone_store import PineconeStore
+from .utils import as_dict, get_logger, https_url
+
+log = get_logger(__name__)
 
 
 class Product(BaseModel):
@@ -33,29 +36,9 @@ class ProductExtraction(BaseModel):
     products: list[Product] = Field(default_factory=list)
 
 
-def _as_dict(value):
-    if isinstance(value, dict):
-        return value
-    if hasattr(value, "model_dump"):
-        return value.model_dump()
-    if hasattr(value, "__dict__"):
-        return vars(value)
-    return {}
-
-
-def _https_url(value: str, base_url: str) -> str:
-    if not value:
-        return ""
-    resolved = urljoin(base_url, value.strip())
-    parsed = urlparse(resolved)
-    if parsed.scheme == "http":
-        resolved = resolved.replace("http://", "https://", 1)
-    return resolved if urlparse(resolved).scheme == "https" else ""
-
-
 def _normalise_product(product: Product, website: str) -> Product:
-    product.product_url = _https_url(product.product_url, website) or website
-    product.image_url = _https_url(product.image_url, website)
+    product.product_url = https_url(product.product_url, website) or website
+    product.image_url = https_url(product.image_url, website)
     return product
 
 
@@ -65,7 +48,7 @@ def _firecrawl_products(website: str, settings) -> tuple[list[Product], str]:
     try:
         from firecrawl import Firecrawl
     except ModuleNotFoundError:
-        print("Firecrawl SDK is not installed; skipping structured product extraction. Install requirements.txt.")
+        log.warning("Firecrawl SDK is not installed; skipping structured product extraction.")
         return [], ""
 
     client = Firecrawl(api_key=settings.firecrawl_api_key)
@@ -84,15 +67,16 @@ def _firecrawl_products(website: str, settings) -> tuple[list[Product], str]:
                 "markdown",
             ],
         )
-        result_dict = _as_dict(result)
-        data = _as_dict(result_dict.get("data", result_dict))
-        metadata = _as_dict(data.get("metadata", result_dict.get("metadata", {})))
-        og_image = _https_url(metadata.get("ogImage") or metadata.get("og:image", ""), website)
+        result_dict = as_dict(result)
+        data = as_dict(result_dict.get("data", result_dict))
+        metadata = as_dict(data.get("metadata", result_dict.get("metadata", {})))
+        og_image = https_url(metadata.get("ogImage") or metadata.get("og:image", ""), website)
         payload = data.get("json", data.get("structuredData", data))
-    except Exception:
+    except Exception as exc:
         # Older Firecrawl SDKs expose structured extraction separately.
+        log.info("Firecrawl scrape() failed for %s (%s); retrying with extract()", website, exc)
         result = client.extract(urls=[website], prompt=prompt, schema=ProductExtraction.model_json_schema())
-        result_dict = _as_dict(result)
+        result_dict = as_dict(result)
         payload = result_dict.get("data", result_dict)
 
     if isinstance(payload, str):
@@ -115,7 +99,7 @@ def ingest(local_only: bool = False) -> dict:
                 item.image_url = item.image_url or og_image
                 products.extend((item, product) for product in extracted)
             except Exception as exc:
-                print(f"Firecrawl skipped for {item.brand_name}: {exc}")
+                log.warning("Firecrawl skipped for %s: %s", item.brand_name, exc)
 
     embedder = Embeddings(settings)
     brand_vectors = embedder.embed([" ".join([x.brand_name, x.city, x.categories, x.description]) for x in items])
@@ -125,7 +109,7 @@ def ingest(local_only: bool = False) -> dict:
     product_items = []
     for item, product in products:
         product_items.append(CatalogItem(
-            id=sha1(f"product:{item.brand_name}:{product.product_url}:{product.product_name}".encode()).hexdigest()[:16],
+            id=product_id(item.brand_name, product.product_url, product.product_name),
             doc_type="product",
             brand_name=item.brand_name,
             website=item.website,
@@ -152,8 +136,9 @@ def ingest(local_only: bool = False) -> dict:
             pinecone.upsert(product_items, product_vectors)
 
     # Keep a portable local export for the fallback retrieval path.
-    export_path = Path(settings.dataset_file).with_name("olive_ingest.json")
-    export_path.write_text(json.dumps({
+    export_path = settings.dataset_file.with_name(INGEST_EXPORT_NAME)
+    tmp_path = export_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps({
         "brands": [item.to_dict() for item in items],
         "products": [{
             "brand_name": item.brand_name,
@@ -167,9 +152,20 @@ def ingest(local_only: bool = False) -> dict:
         "brand_vector_count": len(brand_vectors),
         "product_vector_count": len(product_vectors),
     }, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(export_path)
 
     return {"brands": len(items), "products": len(products), "export": str(export_path)}
 
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Embed the catalogue and (optionally) scrape products.")
+    parser.add_argument(
+        "--local-only", action="store_true",
+        help="Skip Firecrawl product extraction; only re-embed brands from the CSV.",
+    )
+    args = parser.parse_args()
+    print(json.dumps(ingest(local_only=args.local_only), indent=2))
+
+
 if __name__ == "__main__":
-    print(json.dumps(ingest(), indent=2))
+    main()

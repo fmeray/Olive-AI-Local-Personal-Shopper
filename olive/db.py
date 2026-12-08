@@ -1,59 +1,78 @@
+"""SQLite persistence for chat logs, feedback and the brand review queue."""
+
+from __future__ import annotations
+
 import json
 import sqlite3
-import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 from uuid import uuid4
 
 from .models import Candidate
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS candidates (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, website TEXT,
+    city TEXT, country_code TEXT, category TEXT, contact TEXT,
+    submitted_by TEXT, status TEXT, reviewer_notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates (status, created_at);
+CREATE TABLE IF NOT EXISTS chat_logs (
+    id TEXT PRIMARY KEY, session_id TEXT, language TEXT,
+    messages TEXT, tools_called TEXT, model_used TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_chat_logs_created ON chat_logs (created_at);
+CREATE TABLE IF NOT EXISTS recommendation_feedback (
+    session_id TEXT, message_id TEXT, rating INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (session_id, message_id)
+);
+"""
+
+CANDIDATE_STATUSES = {"new", "approved", "rejected"}
+
 
 class LocalDB:
-    """Small SQLite fallback for development and single-container deployments."""
+    """SQLite store for single-container deployments.
+
+    WAL mode and a busy timeout let several Streamlit sessions write
+    concurrently without "database is locked" errors.
+    """
 
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         with self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS candidates (
-                    id TEXT PRIMARY KEY, name TEXT NOT NULL, website TEXT,
-                    city TEXT, country_code TEXT, category TEXT, contact TEXT,
-                    submitted_by TEXT, status TEXT, reviewer_notes TEXT,
-                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
-                );
-                CREATE TABLE IF NOT EXISTS chat_logs (
-                    id TEXT PRIMARY KEY, session_id TEXT, language TEXT,
-                    messages TEXT, tools_called TEXT, model_used TEXT,
-                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
-                );
-                CREATE TABLE IF NOT EXISTS recommendation_feedback (
-                    session_id TEXT, message_id TEXT, rating INTEGER,
-                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (session_id, message_id)
-                );
-                CREATE TABLE IF NOT EXISTS brand_snapshots (
-                    website TEXT PRIMARY KEY,
-                    snapshot_json TEXT NOT NULL,
-                    fetched_at REAL NOT NULL
-                );
-                """
-            )
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(_SCHEMA)
 
-    def _connect(self):
-        return sqlite3.connect(self.path)
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=10)
+        try:
+            with conn:  # commits on success, rolls back on error
+                yield conn
+        finally:
+            conn.close()
 
     def add_candidate(self, candidate: Candidate) -> None:
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                "INSERT INTO candidates (id, name, website, city, country_code, category, contact,"
+                " submitted_by, status, reviewer_notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (candidate.id, candidate.name, candidate.website, candidate.city,
                  candidate.country_code, candidate.category, candidate.contact,
                  candidate.submitted_by, candidate.status, candidate.reviewer_notes),
             )
 
     def list_candidates(self, status: str | None = None) -> list[Candidate]:
-        query = "SELECT id,name,website,city,country_code,category,contact,submitted_by,status,reviewer_notes FROM candidates"
+        query = (
+            "SELECT id, name, website, city, country_code, category, contact,"
+            " submitted_by, status, reviewer_notes FROM candidates"
+        )
         args: tuple[str, ...] = ()
         if status:
             query += " WHERE status=?"
@@ -64,45 +83,36 @@ class LocalDB:
         return [Candidate(*row) for row in rows]
 
     def update_candidate(self, candidate_id: str, status: str, notes: str = "") -> None:
+        if status not in CANDIDATE_STATUSES:
+            raise ValueError(f"Unknown candidate status: {status!r}")
         with self._connect() as conn:
-            conn.execute("UPDATE candidates SET status=?, reviewer_notes=? WHERE id=?", (status, notes, candidate_id))
+            conn.execute(
+                "UPDATE candidates SET status=?, reviewer_notes=? WHERE id=?",
+                (status, notes, candidate_id),
+            )
 
     def log_chat(self, session_id: str, language: str, messages: list[dict], tools: list[str], model: str) -> None:
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO chat_logs VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                (str(uuid4()), session_id, language, json.dumps(messages), json.dumps(tools), model),
+                "INSERT INTO chat_logs (id, session_id, language, messages, tools_called, model_used)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (str(uuid4()), session_id, language,
+                 json.dumps(messages, ensure_ascii=False), json.dumps(tools), model),
             )
 
     def record_feedback(self, session_id: str, message_id: str, rating: int) -> None:
         with self._connect() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO recommendation_feedback (session_id, message_id, rating) VALUES (?, ?, ?)",
+                "INSERT OR REPLACE INTO recommendation_feedback (session_id, message_id, rating)"
+                " VALUES (?, ?, ?)",
                 (session_id, message_id, int(rating)),
             )
 
-    def get_brand_snapshot(self, website: str, max_age_seconds: int) -> dict:
-        """Return a non-expired persisted Firecrawl snapshot, if available."""
-        cutoff = time.time() - max_age_seconds
+    def purge_chat_logs(self, older_than_days: int) -> int:
+        """Delete chat logs past the retention window (GDPR storage limitation)."""
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT snapshot_json FROM brand_snapshots "
-                "WHERE website=? AND fetched_at>=?",
-                (website, cutoff),
-            ).fetchone()
-        if not row:
-            return {}
-        try:
-            payload = json.loads(row[0])
-        except (TypeError, json.JSONDecodeError):
-            return {}
-        return payload if isinstance(payload, dict) else {}
-
-    def save_brand_snapshot(self, website: str, snapshot: dict) -> None:
-        """Persist the latest Firecrawl/OG metadata for a brand website."""
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO brand_snapshots (website, snapshot_json, fetched_at) "
-                "VALUES (?, ?, ?)",
-                (website, json.dumps(snapshot, ensure_ascii=False), time.time()),
+            cursor = conn.execute(
+                "DELETE FROM chat_logs WHERE created_at < datetime('now', ?)",
+                (f"-{int(older_than_days)} days",),
             )
+        return cursor.rowcount

@@ -1,3 +1,5 @@
+"""Password-gated human review queue for brand submissions."""
+
 import streamlit as st
 
 from olive.config import get_settings
@@ -22,7 +24,10 @@ password = st.text_input(
     key="reviewer_admin_password",
     placeholder="Enter the configured password",
 )
-if password != settings.reviewer_password:
+if not settings.reviewer_enabled:
+    st.warning("Reviewer tools are disabled until REVIEWER_PASSWORD is set.", icon=":material/lock:")
+    st.stop()
+if not settings.check_reviewer_password(password):
     st.info("Enter the configured reviewer password to continue.", icon=":material/lock:")
     st.stop()
 

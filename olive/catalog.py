@@ -1,11 +1,23 @@
+"""Load the approved brand CSV plus any ingested products into catalogue records."""
+
+from __future__ import annotations
+
 import hashlib
 import json
-import re
 from pathlib import Path
 
 import pandas as pd
 
 from .models import CatalogItem
+from .utils import get_logger
+
+log = get_logger(__name__)
+
+INGEST_EXPORT_NAME = "olive_ingest.json"
+
+
+def product_id(brand_name: str, product_url: str, product_name: str) -> str:
+    return hashlib.sha1(f"product:{brand_name}:{product_url}:{product_name}".encode()).hexdigest()[:16]
 
 
 def _first(row, *names) -> str:
@@ -17,6 +29,10 @@ def _first(row, *names) -> str:
 
 
 def load_catalog(path: Path) -> list[CatalogItem]:
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Catalogue CSV not found at {path}. Set DATASET_PATH or mount the data directory."
+        )
     frame = pd.read_csv(path, dtype=str).fillna("")
     items: list[CatalogItem] = []
     for _, row in frame.iterrows():
@@ -41,7 +57,7 @@ def load_catalog(path: Path) -> list[CatalogItem]:
 
     # Ingested Firecrawl products are kept beside the seed CSV so the same
     # local retrieval path can recommend actual pieces, not only brands.
-    ingest_path = path.with_name("olive_ingest.json")
+    ingest_path = path.with_name(INGEST_EXPORT_NAME)
     if ingest_path.exists():
         try:
             payload = json.loads(ingest_path.read_text(encoding="utf-8"))
@@ -51,7 +67,7 @@ def load_catalog(path: Path) -> list[CatalogItem]:
                 if not brand or not product.get("product_name"):
                     continue
                 items.append(CatalogItem(
-                    id=hashlib.sha1(f"product:{brand.brand_name}:{product.get('product_url', '')}:{product['product_name']}".encode()).hexdigest()[:16],
+                    id=product_id(brand.brand_name, product.get("product_url", ""), product["product_name"]),
                     doc_type="product",
                     brand_name=brand.brand_name,
                     website=brand.website,
@@ -68,23 +84,5 @@ def load_catalog(path: Path) -> list[CatalogItem]:
                     logo_url=brand.logo_url,
                 ))
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            pass
+            log.exception("Ignoring unreadable ingest export %s", ingest_path)
     return items
-
-
-def extract_filters(query: str) -> dict:
-    city = ""
-    known_cities = ["Berlin", "Hamburg", "München", "Munich", "Köln", "Cologne", "Frankfurt", "Leipzig", "Düsseldorf", "Stuttgart"]
-    for candidate in known_cities:
-        if candidate.lower() in query.lower():
-            city = candidate
-            break
-    price = None
-    match = re.search(r"(?:€\s*([0-9][0-9.,]*)|(?:under|unter|budget(?: of)?)\s*(?:€\s*)?([0-9][0-9.,]*))", query.lower())
-    if match:
-        try:
-            raw = next(group for group in match.groups() if group)
-            price = float(raw.replace(".", "").replace(",", "."))
-        except ValueError:
-            pass
-    return {"city": city, "max_price": price}
