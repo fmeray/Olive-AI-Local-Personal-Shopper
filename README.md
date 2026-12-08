@@ -50,6 +50,25 @@ Open the reviewer page from Streamlit's multipage navigation. Set
 `REVIEWER_PASSWORD`; with `APP_ENV=production` the default `change-me` is
 refused and reviewer tools stay locked.
 
+## Brand database
+
+Olive recommends from curated **brand profiles**: for each brand, the product
+types it sells, who it is for, style tags, price tier and range, materials,
+sustainability claims, Berlin store address, and a shopper-facing summary.
+
+```bash
+python3 -m olive.profiles --limit 5   # draft a few profiles to check quality
+python3 -m olive.profiles             # draft profiles for all brands without one
+python3 -m olive.profiles --publish   # push current profiles to the index + Pinecone
+```
+
+Drafts are written by Gemini (`GEMINI_EXTRACTION_MODEL`, default
+`gemini-3.5-flash-lite`) from each brand's website, scraped with Firecrawl,
+using only facts on the site. Review them in the reviewer page under
+**Brand profiles**: edit, approve or reject, then press **Publish to search**.
+Drafts are used until reviewed; rejected brands, and brands whose website
+shows they don't sell fashion (unless approved), are left out.
+
 ## Ingestion
 
 Run the batch ingestion job after changing the source catalogue or when fresh
@@ -125,6 +144,7 @@ Required:
 ```text
 GEMINI_API_KEY
 GEMINI_MODEL=gemini-3.5-flash
+GEMINI_EXTRACTION_MODEL=gemini-3.5-flash-lite   # brand-profile drafting
 GEMINI_EMBEDDING_MODEL=gemini-embedding-2
 REVIEWER_PASSWORD
 ```

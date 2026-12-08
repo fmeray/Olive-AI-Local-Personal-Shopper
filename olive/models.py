@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
@@ -27,6 +27,17 @@ class CatalogItem:
     latitude: float | None = None
     longitude: float | None = None
     score: float = 0.0
+    # Curated brand-profile fields (see olive/profiles.py); empty = unknown.
+    product_types: list[str] = field(default_factory=list)
+    gender: list[str] = field(default_factory=list)
+    style_tags: list[str] = field(default_factory=list)
+    price_tier: str = ""
+    price_min_eur: float | None = None
+    price_max_eur: float | None = None
+    materials: list[str] = field(default_factory=list)
+    sustainability: str = ""
+    store_address: str = ""
+    profile_status: str = ""  # "", "draft" or "approved"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -37,8 +48,9 @@ class CatalogItem:
 
 
 _RECORD_FIELDS = (
-    "id", "brand_name", "product_name", "city", "categories", "description", "website",
-    "product_url", "price_eur", "price_range", "image_url", "og_image", "logo_url",
+    "id", "brand_name", "product_name", "city", "description", "website", "product_url",
+    "price_eur", "price_range", "product_types", "gender", "style_tags", "materials",
+    "sustainability", "store_address", "image_url", "logo_url",
 )
 
 

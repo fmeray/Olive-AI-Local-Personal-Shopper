@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
+from .catalog import embedding_text
 from .models import CatalogItem
 from .utils import get_logger
 
@@ -23,22 +25,18 @@ class LocalVectorStore:
     def build(self, items: list[CatalogItem]) -> None:
         log.info("Embedding %d catalogue records with %s", len(items), self.embedder.model_name)
         self.items = list(items)
-        self.vectors = self.embedder.embed([self._text(item) for item in self.items])
+        self.vectors = self.embedder.embed([self.text(item) for item in self.items])
         self._save()
 
     def load_or_build(self, items: list[CatalogItem]) -> bool:
-        """Reuse the cache only when it matches the catalogue *and* embedding model."""
-        expected_ids = np.asarray([item.id for item in items])
+        """Reuse the cache only when catalogue text and embedding model are unchanged."""
+        expected = self._fingerprint(items)
         try:
             with np.load(self.path, allow_pickle=False) as cached:
-                cached_ids = cached["item_ids"]
                 vectors = cached["vectors"]
                 model = str(cached["model"]) if "model" in cached.files else ""
-            if (
-                model == self.embedder.model_name
-                and vectors.ndim == 2
-                and np.array_equal(cached_ids, expected_ids)
-            ):
+                fingerprint = str(cached["fingerprint"]) if "fingerprint" in cached.files else ""
+            if model == self.embedder.model_name and vectors.ndim == 2 and fingerprint == expected:
                 self.items = list(items)
                 self.vectors = vectors.astype(np.float32, copy=False)
                 return True
@@ -55,6 +53,7 @@ class LocalVectorStore:
             vectors=self.vectors,
             item_ids=np.asarray([item.id for item in self.items]),
             model=np.asarray(self.embedder.model_name),
+            fingerprint=np.asarray(self._fingerprint(self.items)),
         )
         tmp.replace(self.path)  # atomic: a crash never leaves a half-written cache
 
@@ -65,6 +64,8 @@ class LocalVectorStore:
         doc_type = filters.get("doc_type")
         city = (filters.get("city") or "").lower()
         max_price = filters.get("max_price")
+        product_types = set(filters.get("product_types") or ())
+        gender = filters.get("gender") or ""
 
         scores = self.vectors @ self.embedder.embed_query(query)
         results = []
@@ -74,7 +75,11 @@ class LocalVectorStore:
                 continue
             if city and city not in item.city.lower():
                 continue
-            if max_price is not None and item.price_eur and item.price_eur > max_price:
+            if max_price is not None and _min_price(item) and _min_price(item) > max_price:
+                continue
+            if product_types and not product_types & set(item.product_types):
+                continue
+            if gender and item.gender and gender not in item.gender and "unisex" not in item.gender:
                 continue
             # Copy so concurrent sessions never mutate the shared catalogue.
             results.append(replace(item, score=float(scores[index])))
@@ -83,7 +88,16 @@ class LocalVectorStore:
         return results
 
     @staticmethod
-    def _text(item: CatalogItem) -> str:
-        return " ".join(filter(None, [
-            item.brand_name, item.product_name, item.city, item.description, item.categories, item.price_range,
-        ]))
+    def text(item: CatalogItem) -> str:
+        return embedding_text(item)
+
+    @classmethod
+    def _fingerprint(cls, items: list[CatalogItem]) -> str:
+        digest = hashlib.sha256()
+        for item in items:
+            digest.update(f"{item.id}\x1f{cls.text(item)}\x1e".encode())
+        return digest.hexdigest()
+
+
+def _min_price(item: CatalogItem) -> float | None:
+    return item.price_eur or item.price_min_eur

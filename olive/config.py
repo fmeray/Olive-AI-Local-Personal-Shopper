@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-3.5-flash"
     gemini_max_tokens: int = 8192
+    # Structured brand-profile extraction is simple, so the cheapest tier suffices.
+    gemini_extraction_model: str = "gemini-3.5-flash-lite"
 
     # Embeddings: 1536-dim to match the Pinecone index. Without a Gemini key a
     # local hash embedding is used for the local index.

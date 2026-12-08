@@ -20,7 +20,8 @@ from typing import Any, Iterable
 
 from pydantic import BaseModel, Field
 
-from .catalog import product_text
+from .catalog import embedding_text
+from .models import CatalogItem
 from .config import get_settings
 from .embeddings import Embeddings
 from .pinecone_store import PineconeStore
@@ -165,7 +166,14 @@ def enrich_products(force: bool = False, delay_seconds: float = 1.0) -> dict[str
             continue
         try:
             products = _extract_products(website, settings)
-            texts = [product_text(product.product_name, product.description, brand["brand_name"], brand["city"]) for product in products]
+            texts = [
+                embedding_text(CatalogItem(
+                    id="", doc_type="product", brand_name=brand["brand_name"], website=website,
+                    city=brand["city"], postal_code="", country_code="DE",
+                    description=product.description, categories="", product_name=product.product_name,
+                ))
+                for product in products
+            ]
             vectors = embedder.embed(texts) if texts else []
             records = []
             for product, vector in zip(products, vectors):
@@ -177,7 +185,7 @@ def enrich_products(force: bool = False, delay_seconds: float = 1.0) -> dict[str
                     "metadata": {
                         "doc_type": "product", "brand_name": brand["brand_name"], "city": brand["city"],
                         "website": website, "product_name": product.product_name, "description": product.description,
-                        "price": product.price if product.price is not None else 0.0,
+                        **({"price": product.price} if product.price else {}),
                         "currency": product.currency or "EUR", "product_url": product.product_url,
                         "image_url": product.image_url, "scraped_at": today,
                     },

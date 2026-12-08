@@ -28,14 +28,70 @@ def _first(row, *names) -> str:
     return ""
 
 
-def brand_text(brand_name: str, city: str, categories: str, description: str) -> str:
-    """Text embedded for a brand vector in Pinecone."""
-    return " ".join(filter(None, [brand_name, city, categories, description]))
+def embedding_text(item: CatalogItem) -> str:
+    """The text embedded for any catalogue item (local index and Pinecone alike):
+    curated profile facts first, raw source categories last."""
+    return " ".join(filter(None, [
+        item.brand_name, item.product_name, item.city, item.description,
+        " ".join(item.product_types).replace("_", " "), " ".join(item.style_tags),
+        " ".join(item.gender), " ".join(item.materials), item.sustainability, item.categories,
+    ]))
 
 
-def product_text(product_name: str, description: str, brand_name: str, city: str) -> str:
-    """Text embedded for a product vector in Pinecone."""
-    return " ".join(filter(None, [product_name, description, brand_name, city]))
+def load_runtime_catalog(settings) -> list[CatalogItem]:
+    """CSV brands + ingested products, with curated brand profiles applied."""
+    from .db import LocalDB
+    from .geocode import enrich
+
+    items = enrich(load_catalog(settings.dataset_file))
+    return apply_profiles(items, LocalDB(settings.db_file).list_profiles())
+
+
+def price_label(tier: str, low: float | None, high: float | None) -> str:
+    """Human price hint for a brand, e.g. '€150–400 · premium'."""
+    if low and high and high > low:
+        amount = f"€{low:,.0f}–{high:,.0f}"
+    elif low:
+        amount = f"from €{low:,.0f}"
+    else:
+        amount = ""
+    return " · ".join(part for part in (amount, tier) if part)
+
+
+def apply_profiles(items: list[CatalogItem], profiles: dict[str, dict]) -> list[CatalogItem]:
+    """Merge reviewed/drafted brand profiles into catalogue brands.
+
+    Rejected brands are removed. Brands whose own website says they do not sell
+    fashion are removed unless a reviewer approved them anyway. Products inherit
+    nothing here; they carry their own facts.
+    """
+    kept = []
+    for item in items:
+        entry = profiles.get(item.id) if item.doc_type == "brand" else None
+        if not entry:
+            kept.append(item)
+            continue
+        status, profile = entry["status"], entry["profile"]
+        if status == "rejected" or (status != "approved" and profile.get("sells_fashion") is False):
+            continue
+        item.profile_status = status
+        item.description = profile.get("summary") or item.description
+        item.product_types = list(profile.get("product_types") or [])
+        item.gender = list(profile.get("gender") or [])
+        item.style_tags = list(profile.get("style_tags") or [])
+        item.materials = list(profile.get("materials") or [])
+        item.price_tier = profile.get("price_tier") or ""
+        item.price_min_eur = profile.get("price_min_eur")
+        item.price_max_eur = profile.get("price_max_eur")
+        item.sustainability = profile.get("sustainability") or ""
+        item.store_address = profile.get("store_address") or ""
+        item.product_url = profile.get("shop_url") or item.product_url
+        item.price_range = price_label(item.price_tier, item.price_min_eur, item.price_max_eur)
+        kept.append(item)
+    removed = {item.brand_name for item in items if item.doc_type == "brand"} - {
+        item.brand_name for item in kept if item.doc_type == "brand"}
+    # Drop products of removed brands as well.
+    return [item for item in kept if item.brand_name not in removed or item.doc_type == "brand"]
 
 
 def load_catalog(path: Path) -> list[CatalogItem]:
@@ -62,7 +118,8 @@ def load_catalog(path: Path) -> list[CatalogItem]:
             city=city, postal_code=postal, country_code=_first(row, "COUNTRY_CODE_ORG") or "DE",
             description=description, categories=categories,
             logo_url=_first(row, "LOGO_URL_ORG"),
-            price_range=_first(row, "REVENUE_RANGE_ORG"),
+            # REVENUE_RANGE_ORG is company revenue, not a product price, so it
+            # is deliberately not used; prices come from brand profiles.
         ))
 
     # Ingested Firecrawl products are kept beside the seed CSV so the same

@@ -13,22 +13,19 @@ from __future__ import annotations
 import argparse
 import json
 
-from .catalog import brand_text, product_text
+from .catalog import embedding_text
 from .config import get_settings
 from .embeddings import Embeddings
 from .enrich_products import _all_vector_ids
-from .pinecone_store import PineconeStore
+from .pinecone_store import PineconeStore, item_from_metadata
 from .utils import get_logger
 
 log = get_logger(__name__)
 _FETCH_BATCH = 100
 
 
-def _text_for(metadata: dict) -> str:
-    get = lambda key: str(metadata.get(key) or "")  # noqa: E731
-    if metadata.get("doc_type") == "brand":
-        return brand_text(get("brand_name"), get("city"), get("categories"), get("description"))
-    return product_text(get("product_name"), get("description"), get("brand_name"), get("city"))
+def _text_for(vector_id: str, metadata: dict) -> str:
+    return embedding_text(item_from_metadata(vector_id, metadata))
 
 
 def reembed(dry_run: bool = False) -> dict:
@@ -50,7 +47,7 @@ def reembed(dry_run: bool = False) -> dict:
         records = []
         for vector_id, vector in fetched.vectors.items():
             metadata = dict(vector.metadata or {})
-            text = _text_for(metadata)
+            text = _text_for(vector_id, metadata)
             if not text.strip():
                 summary["skipped"] += 1
                 continue

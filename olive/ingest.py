@@ -12,10 +12,9 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from .catalog import INGEST_EXPORT_NAME, brand_text, load_catalog, product_id, product_text
+from .catalog import INGEST_EXPORT_NAME, embedding_text, load_runtime_catalog, product_id
 from .config import get_settings
 from .embeddings import Embeddings
-from .geocode import enrich
 from .models import CatalogItem
 from .pinecone_store import PineconeStore
 from .utils import as_dict, get_logger, https_url
@@ -89,7 +88,7 @@ def _firecrawl_products(website: str, settings) -> tuple[list[Product], str]:
 
 def ingest(local_only: bool = False) -> dict:
     settings = get_settings()
-    items = enrich(load_catalog(settings.dataset_file))
+    items = load_runtime_catalog(settings)
     products = []
     if not local_only:
         for item in items:
@@ -100,14 +99,6 @@ def ingest(local_only: bool = False) -> dict:
                 products.extend((item, product) for product in extracted)
             except Exception as exc:
                 log.warning("Firecrawl skipped for %s: %s", item.brand_name, exc)
-
-    embedder = Embeddings(settings)
-    brand_vectors = embedder.embed([brand_text(x.brand_name, x.city, x.categories, x.description) for x in items])
-    product_texts = [
-        product_text(product.product_name, product.style_description, item.brand_name, item.city)
-        for item, product in products
-    ]
-    product_vectors = embedder.embed(product_texts) if product_texts else []
 
     product_items = []
     for item, product in products:
@@ -130,12 +121,16 @@ def ingest(local_only: bool = False) -> dict:
             logo_url=item.logo_url,
         ))
 
+    embedder = Embeddings(settings)
+    brand_vectors = embedder.embed([embedding_text(item) for item in items])
+    product_vectors = embedder.embed([embedding_text(item) for item in product_items])
+
     # Keep Pinecone in sync when credentials are available. The local export
     # remains the portable source for offline/demo runs.
     pinecone = PineconeStore(settings)
     if pinecone.enabled:
         pinecone.upsert(items, brand_vectors)
-        if product_items and product_vectors:
+        if product_items:
             pinecone.upsert(product_items, product_vectors)
 
     # Keep a portable local export for the fallback retrieval path.

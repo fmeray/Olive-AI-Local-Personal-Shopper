@@ -100,3 +100,66 @@ def test_text_of_claude_content_blocks():
               {"type": "tool_use", "id": "t", "name": "x", "input": {}}]
     assert _text_of(blocks) == "Hi"
     assert _text_of("plain") == "plain"
+
+
+def _profiles(**entries):
+    return {bid: {"brand_name": bid, "status": status, "profile": profile, "source_url": "", "reviewer_notes": ""}
+            for bid, (status, profile) in entries.items()}
+
+
+def test_apply_profiles_merges_and_curates():
+    from olive.catalog import apply_profiles
+
+    items = [_item("a", "brand", brand_name="a"), _item("b", "brand", brand_name="b"),
+             _item("c", "brand", brand_name="c"), _item("d", "brand", brand_name="d"),
+             _item("p1", "product", brand_name="b", product_name="x")]
+    profiles = _profiles(
+        a=("draft", {"summary": "Minimal coats", "product_types": ["coats"], "price_tier": "premium",
+                     "price_min_eur": 150.0, "price_max_eur": 400.0, "sells_fashion": True}),
+        b=("rejected", {}),
+        c=("draft", {"sells_fashion": False}),
+    )
+    kept = {item.id: item for item in apply_profiles(items, profiles)}
+    assert set(kept) == {"a", "d"}  # rejected, non-fashion and the rejected brand's product removed
+    assert kept["a"].description == "Minimal coats"
+    assert kept["a"].product_types == ["coats"]
+    assert kept["a"].price_range == "€150–400 · premium"
+
+
+def test_local_search_profile_filters(tmp_path):
+    embedder = Embeddings(SimpleNamespace(has_gemini=False))
+    items = [
+        _item("1", "brand", brand_name="CoatCo", product_types=["coats"], gender=["womenswear"], price_min_eur=300.0),
+        _item("2", "brand", brand_name="ShoeCo", product_types=["shoes"], gender=["unisex"]),
+        _item("3", "brand", brand_name="Unknown"),
+    ]
+    store = LocalVectorStore(tmp_path / "v.npz", embedder)
+    store.load_or_build(items)
+    ids = lambda **f: {r.id for r in store.search("x", k=10, filters={"doc_type": "brand", **f})}  # noqa: E731
+    assert ids(product_types=("coats",)) == {"1"}
+    assert ids(gender="menswear") == {"2", "3"}  # unisex and unknown gender are kept
+    assert ids(product_types=("coats",), max_price=200) == set()
+
+
+def test_garment_request_falls_back_to_profiled_brands(tmp_path):
+    embedder = Embeddings(SimpleNamespace(has_gemini=False))
+    store = LocalVectorStore(tmp_path / "v.npz", embedder)
+    store.load_or_build([
+        _item("1", "brand", brand_name="CoatCo", product_types=["coats"]),
+        _item("2", "brand", brand_name="ShoeCo", product_types=["shoes"]),
+    ])
+    agent = ShopperAgent.__new__(ShopperAgent)  # retrieval only; no model needed
+    agent.store, agent.pinecone = store, None
+    assert [i.id for i in agent._search_catalog("a warm wool coat")] == ["1"]
+
+
+def test_pinecone_metadata_round_trip():
+    from olive.pinecone_store import item_from_metadata, item_metadata
+
+    item = _item("1", "brand", product_types=["coats"], gender=["unisex"], price_min_eur=100.0, score=0.9)
+    metadata = item_metadata(item)
+    assert None not in metadata.values() and "score" not in metadata
+    back = item_from_metadata("1", metadata, 0.5)
+    assert back.product_types == ["coats"] and back.price_min_eur == 100.0 and back.score == 0.5
+    legacy = item_from_metadata("p", {"doc_type": "product", "price": 49.0, "product_name": "Tee"})
+    assert legacy.price_eur == 49.0 and legacy.product_types == []

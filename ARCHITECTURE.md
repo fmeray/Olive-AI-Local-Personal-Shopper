@@ -207,6 +207,33 @@ in `app.py`. The drawer is an explicit operational action; enrichment is not
 run during normal app startup or customer chat.
 
 
+## Brand profiles
+
+`olive/profiles.py` defines `BrandProfile`, the curated record Olive
+recommends from. Product types, gender and price tier use controlled
+vocabularies so they can be filtered reliably; style tags, materials and
+sustainability are free text. Profiles live in the `brand_profiles` SQLite table
+with a status of `draft`, `approved` or `rejected`.
+
+```text
+CSV brand -> Firecrawl homepage markdown -> Gemini structured output -> draft
+draft -> reviewer edits / approves / rejects -> Publish -> local index + Pinecone
+```
+
+`catalog.apply_profiles()` merges profiles into the catalogue at load time:
+rejected brands (and their products) are removed; brands whose own site shows
+they don't sell fashion are removed unless approved. `catalog.embedding_text()`
+is the single definition of the embedded text, used by the local index,
+ingestion, product enrichment and `olive.reembed`; the local cache is keyed by a
+fingerprint of that text, so profile edits trigger a rebuild.
+
+Retrieval prefers products. When no product matches, it falls back to brands,
+filtered by the profile: a garment request ("coat") maps to product types
+(`coats`), `gender` keeps matching and unisex brands, and `max_price` compares
+with the brand's lowest known price. Brands without a profile are not returned
+for garment requests, since their product range is unknown. The source CSV's
+revenue range is no longer shown as a price.
+
 ## Ingestion and RAG
 
 ### Batch ingestion

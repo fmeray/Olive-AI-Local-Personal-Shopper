@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS chat_logs (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_chat_logs_created ON chat_logs (created_at);
+CREATE TABLE IF NOT EXISTS brand_profiles (
+    brand_id TEXT PRIMARY KEY, brand_name TEXT NOT NULL,
+    profile_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
+    source_url TEXT, reviewer_notes TEXT DEFAULT '',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS recommendation_feedback (
     session_id TEXT, message_id TEXT, rating INTEGER,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -33,6 +39,7 @@ CREATE TABLE IF NOT EXISTS recommendation_feedback (
 """
 
 CANDIDATE_STATUSES = {"new", "approved", "rejected"}
+PROFILE_STATUSES = {"draft", "approved", "rejected"}
 
 
 class LocalDB:
@@ -107,6 +114,44 @@ class LocalDB:
                 " VALUES (?, ?, ?)",
                 (session_id, message_id, int(rating)),
             )
+
+    # -- brand profiles ----------------------------------------------------
+
+    def save_profile(self, brand_id: str, brand_name: str, profile: dict, status: str = "draft",
+                     source_url: str = "", reviewer_notes: str | None = None) -> None:
+        if status not in PROFILE_STATUSES:
+            raise ValueError(f"Unknown profile status: {status!r}")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO brand_profiles (brand_id, brand_name, profile_json, status, source_url)"
+                " VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(brand_id) DO UPDATE SET brand_name=excluded.brand_name,"
+                " profile_json=excluded.profile_json, status=excluded.status,"
+                " source_url=COALESCE(NULLIF(excluded.source_url, ''), brand_profiles.source_url),"
+                " updated_at=CURRENT_TIMESTAMP",
+                (brand_id, brand_name, json.dumps(profile, ensure_ascii=False), status, source_url),
+            )
+            if reviewer_notes is not None:
+                conn.execute("UPDATE brand_profiles SET reviewer_notes=? WHERE brand_id=?", (reviewer_notes, brand_id))
+
+    def list_profiles(self, status: str | None = None) -> dict[str, dict]:
+        """Profiles keyed by brand id: {status, brand_name, profile, source_url, reviewer_notes}."""
+        query = "SELECT brand_id, brand_name, profile_json, status, source_url, reviewer_notes FROM brand_profiles"
+        args: tuple[str, ...] = ()
+        if status:
+            query += " WHERE status=?"
+            args = (status,)
+        with self._connect() as conn:
+            rows = conn.execute(query + " ORDER BY brand_name", args).fetchall()
+        profiles = {}
+        for brand_id, brand_name, profile_json, row_status, source_url, notes in rows:
+            try:
+                profile = json.loads(profile_json)
+            except json.JSONDecodeError:
+                continue
+            profiles[brand_id] = {"brand_name": brand_name, "profile": profile, "status": row_status,
+                                  "source_url": source_url or "", "reviewer_notes": notes or ""}
+        return profiles
 
     def purge_chat_logs(self, older_than_days: int) -> int:
         """Delete chat logs past the retention window (GDPR storage limitation)."""

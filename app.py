@@ -9,11 +9,10 @@ from uuid import uuid4
 import streamlit as st
 
 from olive.agent import ShopperAgent
-from olive.catalog import load_catalog
+from olive.catalog import load_runtime_catalog
 from olive.config import get_settings
 from olive.db import LocalDB
 from olive.embeddings import Embeddings
-from olive.geocode import enrich
 from olive.pinecone_store import PineconeStore
 from olive.utils import get_logger
 from olive.vector_store import LocalVectorStore
@@ -41,7 +40,7 @@ def runtime():
         raise RuntimeError("GEMINI_API_KEY is not configured.")
     if settings.is_production and not settings.reviewer_enabled:
         log.warning("REVIEWER_PASSWORD is unset or default; reviewer tools are disabled in production.")
-    items = enrich(load_catalog(settings.dataset_file))
+    items = load_runtime_catalog(settings)
     store = LocalVectorStore(settings.index_file, Embeddings(settings))
     store.load_or_build(items)
     pinecone = PineconeStore(settings)
