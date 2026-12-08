@@ -59,7 +59,7 @@ def test_reviewer_password_rules():
 
 
 def test_local_vector_store_search_and_cache(tmp_path):
-    embedder = Embeddings(SimpleNamespace(has_openai=False))
+    embedder = Embeddings(SimpleNamespace(has_gemini=False))
     items = [
         _item("1", product_name="linen blazer", price_eur=150.0),
         _item("2", product_name="wool coat", price_eur=400.0, city="Hamburg"),
@@ -85,3 +85,18 @@ def test_db_roundtrip(tmp_path):
     db.log_chat("t", "en", [{"role": "user", "content": "hi"}], [], "m")
     db.record_feedback("t", "1", 1)
     assert db.purge_chat_logs(30) == 0
+
+
+def test_tracing_enabled_by_key_unless_disabled():
+    assert Settings(_env_file=None, langchain_api_key="k").tracing_enabled
+    assert not Settings(_env_file=None, langchain_api_key="k", langsmith_tracing=False).tracing_enabled
+    assert not Settings(_env_file=None).tracing_enabled
+
+
+def test_text_of_claude_content_blocks():
+    from olive.agent import _text_of
+
+    blocks = [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "Hi"},
+              {"type": "tool_use", "id": "t", "name": "x", "input": {}}]
+    assert _text_of(blocks) == "Hi"
+    assert _text_of("plain") == "plain"

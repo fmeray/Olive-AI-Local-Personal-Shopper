@@ -12,7 +12,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from .catalog import INGEST_EXPORT_NAME, load_catalog, product_id
+from .catalog import INGEST_EXPORT_NAME, brand_text, load_catalog, product_id, product_text
 from .config import get_settings
 from .embeddings import Embeddings
 from .geocode import enrich
@@ -102,8 +102,11 @@ def ingest(local_only: bool = False) -> dict:
                 log.warning("Firecrawl skipped for %s: %s", item.brand_name, exc)
 
     embedder = Embeddings(settings)
-    brand_vectors = embedder.embed([" ".join([x.brand_name, x.city, x.categories, x.description]) for x in items])
-    product_texts = [" ".join([product.product_name, product.style_description, item.brand_name, item.city]) for item, product in products]
+    brand_vectors = embedder.embed([brand_text(x.brand_name, x.city, x.categories, x.description) for x in items])
+    product_texts = [
+        product_text(product.product_name, product.style_description, item.brand_name, item.city)
+        for item, product in products
+    ]
     product_vectors = embedder.embed(product_texts) if product_texts else []
 
     product_items = []

@@ -2,7 +2,7 @@
 
 Olive is a Streamlit application for discovering independent German fashion
 brands and products. The current MVP combines a local catalogue, optional
-OpenAI embeddings, local vector retrieval, optional Pinecone synchronization,
+Gemini embeddings, local vector retrieval, optional Pinecone synchronization,
 Firecrawl enrichment, SQLite persistence, and a checkpointed LangGraph chat UI.
 
 ## System overview
@@ -22,7 +22,7 @@ Firecrawl enrichment, SQLite persistence, and a checkpointed LangGraph chat UI.
        ShopperAgent       Direct media only       LocalDB / SQLite
              |               in card render
              v                      |
-       LangGraph StateGraph         +--> detail dialog -> snapshot cache
+       LangGraph StateGraph         +--> detail dialog
              |
        +-----+-----------------------------+
        |                                   |
@@ -35,7 +35,7 @@ Firecrawl enrichment, SQLite persistence, and a checkpointed LangGraph chat UI.
    MemorySaver checkpoint
        |
        v
-   ChatOpenAI gpt-4o-mini + LangSmith node tracing
+   ChatGoogleGenerativeAI (GEMINI_MODEL, gemini-3.5-flash) + LangSmith tracing
 
        search_catalog -> LocalVectorStore -> grounded results
        submit_brand  -> SQLite candidate queue
@@ -98,29 +98,38 @@ The Streamlit entry point. It is responsible for:
 - displaying product details and recently viewed pieces;
 - logging chat turns and recommendation feedback to SQLite.
 
-The lookbook is stored in `st.session_state.last_results`. A new turn only
-replaces it when the agent returns catalog results, so a clarification question
+The lookbook is stored in `st.session_state.last_results`. The cached
+`ShopperAgent` is shared by every session, so it keeps search results per
+`thread_id` (`results_for(thread_id)`) rather than on the instance; one
+user's search can never appear in another user's lookbook. A new turn only
+replaces the lookbook when the agent returns catalog results, so a clarification question
 does not make the previous lookbook disappear. Each browser session receives a
 stable LangGraph `thread_id`; the graph checkpoint, rather than the UI list,
 owns the conversation history.
 
 The `+` attachment control supports image uploads and, depending on the
 browser/device, camera capture. Uploaded images are converted to data URLs for
-the OpenAI request and are displayed in the user chat bubble. They are not
-written to SQLite or the filesystem.
+Gemini image parts and are displayed in the user chat bubble. They are not
+written to SQLite or the filesystem: chat logs store only the turn's text,
+with a `[n image(s) omitted]` marker. Uploads above `MAX_UPLOAD_MB` are rejected.
 
 ### `olive/config.py`
 
 `Settings` loads `.env` using Pydantic Settings. It centralizes:
 
-- OpenAI credentials and EU-compatible base URL;
+- the Gemini API key and model for the chat agent;
+- the Gemini embedding model (`GEMINI_EMBEDDING_MODEL`);
 - Pinecone index, region, namespace, and dimension;
-- Firecrawl, Tavily, Cohere, and reviewer credentials;
+- Firecrawl, Tavily, and reviewer credentials;
+- `APP_ENV`, upload limits, and chat-log retention.
+
+In `APP_ENV=production` the default `change-me` reviewer password is
+refused (reviewer tools stay locked) and internal error details are hidden from
+users. Passwords are compared in constant time.
 - local CSV, SQLite, and vector-index paths;
 - LangSmith/LangChain tracing variables.
 
-`create_openai_client()` creates the OpenAI client and wraps it with
-`langsmith.wrappers.wrap_openai` when tracing is enabled. Both `LANGCHAIN_*`
+`configure_langsmith()` exports the tracing settings for the LangSmith SDK. Both `LANGCHAIN_*`
 and `LANGSMITH_*` variable names are supported. EU tracing uses the API
 endpoint:
 
@@ -146,7 +155,8 @@ START -> stylist -> tools_condition -> END
                     +-> catalog_tools -> stylist
 ```
 
-The `stylist` node invokes `ChatOpenAI(model="gpt-4o-mini")` with the persona
+The `stylist` node invokes `ChatGoogleGenerativeAI(model=GEMINI_MODEL)` (default
+`gemini-3.5-flash`, a low-cost tier that reliably follows the persona) with the persona
 and grounding policy. The separate `catalog_tools` node is a `ToolNode` that
 exposes `search_catalog` and `submit_brand`. The modular role boundary makes it
 possible to add curator or concierge roles without replacing the persistence
@@ -182,7 +192,7 @@ This is the idempotent product-refresh path. It lists and fetches Pinecone
 vectors, selects `doc_type="brand"` records with valid URLs whose
 `scraped_at` is older than 14 days, then performs one rate-limited Firecrawl
 structured scrape per eligible brand. Products are normalized, embedded with
-`text-embedding-3-small`, and upserted with deterministic IDs. Successful
+Gemini `gemini-embedding-2` (1536-dim), and upserted with deterministic IDs. Successful
 runs update the parent brand's `scraped_at` and `product_count` metadata.
 
 It can run from the CLI or the password-gated Reviewer drawer:
@@ -196,15 +206,6 @@ The same operation is available behind the password-gated **Reviewer drawer**
 in `app.py`. The drawer is an explicit operational action; enrichment is not
 run during normal app startup or customer chat.
 
-### Round 1 n8n PoC
-
-The earlier workflow is preserved under `Round1_PoC_n8n/`. It is a separate
-proof-of-concept ingestion and chat path and is not imported by the MVP.
-Import [`Round1_PoC_n8n/n8n/Workflow.json`](Round1_PoC_n8n/n8n/Workflow.json)
-into n8n, create the OpenAI, Pinecone, and Tavily credentials, and use
-[`Round1_PoC_n8n/.env.example`](Round1_PoC_n8n/.env.example) as the environment
-template for self-hosted n8n. The PoC uses the same `mvp-olive` index but has
-its own workflow memory and agent behavior.
 
 ## Ingestion and RAG
 
@@ -223,7 +224,7 @@ The batch pipeline performs:
 3. Extract products from each brand website with Firecrawl.
 4. Normalize product URLs and image URLs.
 5. Create separate brand and product text representations.
-6. Embed them with `text-embedding-3-small` when OpenAI is available.
+6. Embed them with Gemini (`GEMINI_EMBEDDING_MODEL`) when a key is set.
 7. Upsert brand and product records to Pinecone when configured.
 8. Write a portable local export to `data/olive_ingest.json`.
 
@@ -241,9 +242,9 @@ When IDs change, the matrix is rebuilt and the cache is replaced. Queries are
 embedded and ranked with a cosine-like dot product. City, price, and document
 type filters are applied during ranking.
 
-If OpenAI is unavailable, a deterministic local hash embedding is used so the
+If no Gemini key is set, a deterministic local hash embedding is used so the
 application can still start for demos. Its semantic quality is lower than the
-OpenAI embedding path.
+Gemini embedding path.
 
 ### Pinecone
 
@@ -257,7 +258,7 @@ the offline fallback.
 
 ## Firecrawl data and caching
 
-There are two separate Firecrawl use cases:
+Firecrawl is used only by offline/operator jobs, never during page render:
 
 ### Product extraction
 
@@ -265,40 +266,22 @@ Product extraction runs through `olive/ingest.py`. Its results are persisted
 to `data/olive_ingest.json`, then loaded into the local catalogue and embedded
 on the next app startup.
 
-### Brand website previews
+### Lookbook media
 
-The lookbook renders direct catalogue/product media only. It does not scrape
-websites while cards are being built, so a slow brand website cannot block the
-chat or shadow the lookbook during a Streamlit rerun. If a card has no direct
-image, the UI shows a lightweight placeholder.
-
-`get_brand_snapshot()` is called lazily only when the user opens the product
-detail dialog. The function tries Firecrawl screenshot/branding data first and
-falls back to website OG-image metadata.
-
-Preview data is not embedded as normal RAG text. Instead it is persisted in the
-`brand_snapshots` SQLite table:
-
-```text
-website -> snapshot JSON -> fetched_at
-```
-
-Snapshots are considered fresh for 30 days. Streamlit adds a one-hour
-in-process cache above SQLite. This means an app restart does not cause a new
-Firecrawl request for every previously seen brand.
-
-The cache contains presentation metadata such as screenshot URL, logo URL,
-OG-image URL, and extracted colors. It does not store uploaded customer
-photos.
+The lookbook renders direct catalogue/product media only. It never scrapes
+websites while rendering, so a slow brand website cannot block the chat.
 
 ## Persistence
 
 `olive/db.py` owns the local SQLite fallback. The database contains:
 
 - `candidates`: customer/discovery brand submissions and reviewer status;
-- `chat_logs`: serialized conversation turns and tool names;
-- `recommendation_feedback`: thumbs-up/thumbs-down feedback;
-- `brand_snapshots`: persistent Firecrawl/OG preview cache.
+- `chat_logs`: one row per turn (text only), tool names, model, language;
+  rows older than `CHAT_LOG_RETENTION_DAYS` (default 90) are purged at startup;
+- `recommendation_feedback`: thumbs-up/thumbs-down feedback keyed by thread.
+
+SQLite runs in WAL mode with a busy timeout so concurrent sessions can write
+safely.
 
 The default database is `data/olive.sqlite3`. The database is created and
 migrated through `CREATE TABLE IF NOT EXISTS` statements when `LocalDB` starts.
@@ -309,8 +292,9 @@ Generated local artifacts are ignored by Git:
 - `data/olive_vectors.npz`;
 - `data/olive_ingest.json`.
 
-The app reuses `olive_vectors.npz` when its stored catalogue IDs match the
-current catalogue. It is safe to delete, although it will be regenerated on
+The app reuses `olive_vectors.npz` when its stored catalogue IDs *and*
+embedding model match the current configuration; the file is written
+atomically. It is safe to delete, although it will be regenerated on
 the next startup.
 
 ## Reviewer workflow
@@ -336,22 +320,14 @@ embedding work.
 
 ## Observability
 
-When tracing is enabled, OpenAI chat and embedding calls use the LangSmith
-wrapper. The project defaults to `olive-mvp-eu` and the EU LangSmith API
-endpoint. Tracing requires a valid LangSmith API key and one of:
+Tracing turns on automatically when a LangSmith API key is configured
+(`LANGSMITH_API_KEY` or `LANGCHAIN_API_KEY`); an explicit
+`LANGSMITH_TRACING=false` / `LANGCHAIN_TRACING_V2=false` turns it off. The
+project defaults to `olive-mvp-eu` and the EU LangSmith API endpoint.
 
-```env
-LANGCHAIN_TRACING_V2=true
-LANGCHAIN_API_KEY=...
-LANGCHAIN_PROJECT=olive-mvp-eu
-LANGCHAIN_ENDPOINT=https://eu.api.smith.langchain.com
-```
-
-or the equivalent `LANGSMITH_*` variables.
-
-If the wrapper package is missing, the app falls back to an ordinary OpenAI
-client so the chat remains usable, but no LangSmith traces are emitted. Install
-the full `requirements.txt` before diagnosing tracing.
+The LangGraph run, each Gemini call, and each tool call appear as runs.
+Streamed Gemini runs carry token counts and LangSmith can price them; earlier streamed
+`ChatOpenAI` runs had no usage data and therefore showed no cost.
 
 ## Deployment
 
@@ -362,13 +338,16 @@ Docker is not required:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
+pytest
 streamlit run app.py
 ```
 
 ### Docker
 
-The repository includes a basic `Dockerfile` for reproducible deployment:
+The `Dockerfile` builds a production image: it runs as a non-root user,
+sets `APP_ENV=production`, declares `/app/data` as a volume, and exposes a
+healthcheck on Streamlit's `/_stcore/health` endpoint.
 
 ```bash
 docker build -t olive-mvp .
@@ -394,5 +373,6 @@ external provider.
 - Make ingestion incremental using website/product hashes.
 - Download and version preview assets if remote screenshot URLs are unstable.
 - Add durable production checkpoint storage instead of in-process `MemorySaver`.
-- Add automated tests for ingestion, tool grounding, cache expiry, and image
-  attachment handling.
+- Extend the `tests/` suite to ingestion and end-to-end agent turns (with a
+  stubbed model).
+- Replace the shared reviewer password with real per-user authentication.

@@ -20,6 +20,7 @@ from typing import Any, Iterable
 
 from pydantic import BaseModel, Field
 
+from .catalog import product_text
 from .config import get_settings
 from .embeddings import Embeddings
 from .pinecone_store import PineconeStore
@@ -142,8 +143,8 @@ def enrich_products(force: bool = False, delay_seconds: float = 1.0) -> dict[str
     settings = get_settings()
     if not settings.pinecone_api_key:
         raise RuntimeError("PINECONE_API_KEY is required for product enrichment.")
-    if not settings.has_openai:
-        raise RuntimeError("OPENAI_API_KEY is required for product enrichment.")
+    if not settings.has_gemini:
+        raise RuntimeError("GEMINI_API_KEY is required for product enrichment.")
 
     pinecone = PineconeStore(settings)
     if not pinecone.enabled:
@@ -164,7 +165,7 @@ def enrich_products(force: bool = False, delay_seconds: float = 1.0) -> dict[str
             continue
         try:
             products = _extract_products(website, settings)
-            texts = [" ".join(filter(None, [product.product_name, product.description, brand["brand_name"], brand["city"]])) for product in products]
+            texts = [product_text(product.product_name, product.description, brand["brand_name"], brand["city"]) for product in products]
             vectors = embedder.embed(texts) if texts else []
             records = []
             for product, vector in zip(products, vectors):

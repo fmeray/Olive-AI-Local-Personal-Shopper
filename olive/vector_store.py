@@ -66,7 +66,7 @@ class LocalVectorStore:
         city = (filters.get("city") or "").lower()
         max_price = filters.get("max_price")
 
-        scores = self.vectors @ self.embedder.embed([query])[0]
+        scores = self.vectors @ self.embedder.embed_query(query)
         results = []
         for index in np.argsort(scores)[::-1]:
             item = self.items[int(index)]

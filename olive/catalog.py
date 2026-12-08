@@ -28,6 +28,16 @@ def _first(row, *names) -> str:
     return ""
 
 
+def brand_text(brand_name: str, city: str, categories: str, description: str) -> str:
+    """Text embedded for a brand vector in Pinecone."""
+    return " ".join(filter(None, [brand_name, city, categories, description]))
+
+
+def product_text(product_name: str, description: str, brand_name: str, city: str) -> str:
+    """Text embedded for a product vector in Pinecone."""
+    return " ".join(filter(None, [product_name, description, brand_name, city]))
+
+
 def load_catalog(path: Path) -> list[CatalogItem]:
     if not path.exists():
         raise FileNotFoundError(

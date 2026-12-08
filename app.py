@@ -37,8 +37,8 @@ st.set_page_config(
 @st.cache_resource(show_spinner="Loading the Olive catalogue…")
 def runtime():
     settings = get_settings()
-    if not settings.has_openai:
-        raise RuntimeError("OPENAI_API_KEY is not configured.")
+    if not settings.has_gemini:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
     if settings.is_production and not settings.reviewer_enabled:
         log.warning("REVIEWER_PASSWORD is unset or default; reviewer tools are disabled in production.")
     items = enrich(load_catalog(settings.dataset_file))
@@ -239,7 +239,7 @@ def _one_line(value: str, limit: int = 92) -> str:
 
 
 def _build_user_content(text: str, uploaded_files) -> str | list[dict]:
-    """Convert chat text and attachments into the OpenAI message format."""
+    """Convert chat text and attachments into LangChain multimodal message parts."""
     if not uploaded_files:
         return text
 
@@ -316,7 +316,7 @@ def _handle_chat_submission(chat_prompt, agent: ShopperAgent, db: LocalDB, setti
         turn = [{"role": "user", "content": _loggable(content)}]
         if answer:
             turn.append({"role": "assistant", "content": answer})
-        db.log_chat(thread_id, _detect_language(text), turn, agent.tools_for(thread_id), settings.openai_chat_model)
+        db.log_chat(thread_id, _detect_language(text), turn, agent.tools_for(thread_id), settings.gemini_model)
     except Exception:
         log.exception("Failed to persist chat log")
     st.rerun()

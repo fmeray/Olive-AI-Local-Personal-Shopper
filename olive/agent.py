@@ -11,7 +11,7 @@ from uuid import uuid4
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
@@ -63,8 +63,8 @@ class ShopperAgent:
     """
 
     def __init__(self, settings, store, db, pinecone=None):
-        if not settings.has_openai:
-            raise RuntimeError("OPENAI_API_KEY is required for Olive's LangGraph conversation.")
+        if not settings.has_gemini:
+            raise RuntimeError("GEMINI_API_KEY is required for Olive's LangGraph conversation.")
         self.settings = settings
         self.store = store
         self.db = db
@@ -79,16 +79,15 @@ class ShopperAgent:
         self._tools_called: dict[str, list[str]] = {}
 
         configure_langsmith(settings)
-        model_kwargs: dict[str, Any] = {
-            "model": settings.openai_chat_model,
-            "temperature": 0,
-            "api_key": settings.openai_api_key,
-            "timeout": 60,
-            "max_retries": 2,
-        }
-        if settings.openai_base_url:
-            model_kwargs["base_url"] = settings.openai_base_url
-        self.model = ChatOpenAI(**model_kwargs)
+        # LangChain reports Gemini token usage on streamed runs, which is
+        # what LangSmith needs to compute cost.
+        self.model = ChatGoogleGenerativeAI(
+            model=settings.gemini_model,
+            google_api_key=settings.gemini_api_key,
+            max_tokens=settings.gemini_max_tokens,
+            timeout=120,
+            max_retries=2,
+        )
         self.tools = self._build_tools()
         # MemorySaver keeps history in process memory: fine for one container,
         # swap for a persistent LangGraph checkpointer when scaling out.
@@ -181,7 +180,7 @@ class ShopperAgent:
         return self.store.search(query, k=SEARCH_K, filters={**filters, "doc_type": "brand"})
 
     def _search_pinecone(self, query, city, max_price, requested_type) -> list[CatalogItem]:
-        vector = self.store.embedder.embed([query])[0]
+        vector = self.store.embedder.embed_query(query)
         product_filter: dict[str, Any] = {"doc_type": {"$eq": "product"}}
         if city:
             product_filter["city"] = {"$eq": city}
@@ -266,7 +265,7 @@ class ShopperAgent:
         return {
             "configurable": {"thread_id": thread_id},
             "run_name": "olive-shopping-conversation",
-            "tags": ["olive", "stylist", self.settings.openai_chat_model],
+            "tags": ["olive", "stylist", self.settings.gemini_model],
             "metadata": {"agent_role": "stylist", "tool_role": "catalog_tools"},
             "recursion_limit": 12,
         }
@@ -283,7 +282,7 @@ class ShopperAgent:
         ]
         with self._lock:
             self._tools_called[thread_id] = tools
-        return str(result["messages"][-1].content or "")
+        return _text_of(result["messages"][-1].content)
 
     def answer_stream(self, message: str | list[dict[str, Any]], thread_id: str) -> Iterator[str]:
         """Stream assistant text for one turn; results land in ``results_for``."""
@@ -301,6 +300,17 @@ class ShopperAgent:
                     self._tools_called.setdefault(thread_id, []).extend(names)
             if isinstance(chunk, ToolMessage):
                 continue
-            content = getattr(chunk, "content", "")
-            if isinstance(content, str) and content:
-                yield content
+            text = _text_of(getattr(chunk, "content", ""))
+            if text:
+                yield text
+
+
+def _text_of(content: Any) -> str:
+    """Visible text from a message. Content may be a string or a list of
+    blocks (text, thinking, tool calls); only text blocks reach the customer."""
+    if isinstance(content, str):
+        return content
+    return "".join(
+        block.get("text", "") for block in content or []
+        if isinstance(block, dict) and block.get("type") == "text"
+    )

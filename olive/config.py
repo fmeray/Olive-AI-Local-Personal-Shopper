@@ -21,10 +21,14 @@ class Settings(BaseSettings):
     max_upload_mb: int = 10
     chat_log_retention_days: int = 90
 
-    openai_api_key: str | None = None
-    openai_chat_model: str = "gpt-4o-mini"
-    openai_embedding_model: str = "text-embedding-3-small"
-    openai_base_url: str | None = None
+    # Chat agent (Google Gemini). Flash follows the persona (e.g. reply language) better than Flash-Lite.
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-3.5-flash"
+    gemini_max_tokens: int = 8192
+
+    # Embeddings: 1536-dim to match the Pinecone index. Without a Gemini key a
+    # local hash embedding is used for the local index.
+    gemini_embedding_model: str = "gemini-embedding-2"
     pinecone_api_key: str | None = None
     pinecone_index_name: str = "mvp-olive"
     pinecone_namespace: str = ""
@@ -38,11 +42,12 @@ class Settings(BaseSettings):
     dataset_path: str = "data/FashionBrandsBerlin-RevenueBase.csv"
     local_db_path: str = "data/olive.sqlite3"
     local_index_path: str = "data/olive_vectors.npz"
-    langchain_tracing_v2: bool = False
+    # None = not set: tracing then turns on automatically when an API key exists.
+    langchain_tracing_v2: bool | None = None
     langchain_api_key: str | None = None
     langchain_endpoint: str | None = None
     langchain_project: str | None = None
-    langsmith_tracing: bool = False
+    langsmith_tracing: bool | None = None
     langsmith_endpoint: str | None = None
     langsmith_api_key: str | None = None
     langsmith_project: str | None = None
@@ -76,12 +81,15 @@ class Settings(BaseSettings):
         return ROOT / self.local_index_path
 
     @property
-    def has_openai(self) -> bool:
-        return bool(self.openai_api_key)
+    def has_gemini(self) -> bool:
+        return bool(self.gemini_api_key)
 
     @property
     def tracing_enabled(self) -> bool:
-        return self.langsmith_tracing or self.langchain_tracing_v2
+        flags = [flag for flag in (self.langsmith_tracing, self.langchain_tracing_v2) if flag is not None]
+        if flags:
+            return any(flags)
+        return bool(self.tracing_api_key)
 
     @property
     def tracing_api_key(self) -> str | None:
@@ -102,7 +110,7 @@ class Settings(BaseSettings):
 
 
 def configure_langsmith(settings: Settings) -> None:
-    """Expose settings to LangSmith's SDK and OpenAI tracing wrapper."""
+    """Expose tracing settings to the LangSmith SDK via environment variables."""
     enabled = "true" if settings.tracing_enabled else "false"
     os.environ["LANGSMITH_TRACING"] = enabled
     os.environ["LANGCHAIN_TRACING_V2"] = enabled
@@ -113,27 +121,6 @@ def configure_langsmith(settings: Settings) -> None:
     if settings.tracing_api_key:
         os.environ["LANGSMITH_API_KEY"] = settings.tracing_api_key
         os.environ["LANGCHAIN_API_KEY"] = settings.tracing_api_key
-
-
-def create_openai_client(settings: Settings):
-    """Create an OpenAI client that emits LangSmith traces when enabled."""
-    configure_langsmith(settings)
-    from openai import OpenAI
-
-    kwargs = {"api_key": settings.openai_api_key}
-    if settings.openai_base_url:
-        kwargs["base_url"] = settings.openai_base_url
-    client = OpenAI(**kwargs)
-    if not settings.tracing_enabled:
-        return client
-    try:
-        from langsmith.wrappers import wrap_openai
-
-        return wrap_openai(client)
-    except ImportError:
-        # Keep the app usable while dependencies are being installed; the
-        # requirements file includes langsmith for traced deployments.
-        return client
 
 
 @lru_cache
