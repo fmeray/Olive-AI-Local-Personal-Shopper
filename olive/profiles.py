@@ -69,28 +69,39 @@ Website content:
 
 def draft_profile(brand_name: str, city: str, website: str, settings, scraper, client) -> BrandProfile:
     """Scrape ``website`` and ask Gemini for a structured profile."""
-    from google.genai import errors, types
+    from google.genai import types
 
-    markdown = scraper.scrape_markdown(website)
+    markdown = _with_retries(lambda: scraper.scrape_markdown(website), "Firecrawl")
     if not markdown.strip():
         raise RuntimeError("website returned no readable content")
     prompt = _EXTRACTION_PROMPT.format(brand=brand_name, city=city or "Germany", content=markdown[:15000])
     config = types.GenerateContentConfig(response_mime_type="application/json", response_schema=BrandProfile)
-    for attempt in range(6):
-        try:
-            response = client.models.generate_content(
-                model=settings.gemini_extraction_model, contents=prompt, config=config
-            )
-            break
-        except errors.ClientError as exc:
-            if exc.code != 429 or attempt == 5:
-                raise
-            match = re.search(r"retry in ([0-9.]+)s", str(exc))
-            wait = int(float(match.group(1))) + 2 if match else 60
-            log.warning("Gemini rate limit hit; waiting %ss", wait)
-            time.sleep(wait)
+    response = _with_retries(
+        lambda: client.models.generate_content(model=settings.gemini_extraction_model, contents=prompt, config=config),
+        "Gemini",
+    )
     profile = response.parsed if isinstance(response.parsed, BrandProfile) else BrandProfile.model_validate_json(response.text)
     return clean_profile(profile, website)
+
+
+_TRANSIENT = re.compile(r"rate limit|429|503|unavailable|overloaded|timed? ?out", re.I)
+# Errors that will not go away by waiting: dead domains, bad certificates, blocked sites.
+_PERMANENT = re.compile(r"dns|certificate|ssl|tls|all scraping engines failed|404|not found", re.I)
+
+
+def _with_retries(call, service: str, attempts: int = 5):
+    """Retry rate limits and temporary outages, honouring a server-given delay."""
+    for attempt in range(attempts):
+        try:
+            return call()
+        except Exception as exc:
+            message = str(exc)
+            if attempt == attempts - 1 or _PERMANENT.search(message) or not _TRANSIENT.search(message):
+                raise
+            match = re.search(r"retry in ([0-9.]+)s", message)
+            wait = int(float(match.group(1))) + 2 if match else 30 * (attempt + 1)
+            log.warning("%s temporarily unavailable (%s); retrying in %ss", service, message[:80], wait)
+            time.sleep(wait)
 
 
 def clean_profile(profile: BrandProfile, website: str = "") -> BrandProfile:
@@ -181,10 +192,12 @@ def main() -> None:
     parser.add_argument("--force", action="store_true", help="Re-draft brands that already have a profile.")
     parser.add_argument("--limit", type=int, help="Only process this many brands.")
     parser.add_argument("--brand", help="Only process this brand (exact name).")
+    parser.add_argument("--delay", type=float, default=3.0, help="Seconds between brands (Firecrawl rate limit).")
     parser.add_argument("--publish", action="store_true",
                         help="Don't draft; push current profiles to the local index and Pinecone.")
     args = parser.parse_args()
-    result = publish_brands() if args.publish else build_profiles(force=args.force, limit=args.limit, brand=args.brand)
+    result = publish_brands() if args.publish else build_profiles(force=args.force, limit=args.limit, brand=args.brand,
+                                                                   delay_seconds=args.delay)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
