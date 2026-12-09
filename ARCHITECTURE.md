@@ -1,28 +1,25 @@
 # Olive architecture
 
-Olive is a Streamlit application for discovering independent German fashion
-brands and products. The current MVP combines a local catalogue, optional
+Olive is a website for discovering independent Berlin fashion brands and
+products: a FastAPI public site with a streaming LangGraph chat, plus an
+internal Streamlit admin for curating the brand database. It combines a local catalogue, optional
 Gemini embeddings, local vector retrieval, optional Pinecone synchronization,
-Firecrawl enrichment, SQLite persistence, and a checkpointed LangGraph chat UI.
+Firecrawl enrichment, SQLite persistence, and a checkpointed LangGraph agent.
 
 ## System overview
 
 ```text
-                         +----------------------+
-                         |       Streamlit       |
-                         |       app.py          |
-                         +----------+-----------+
-                                    |
-             +----------------------+----------------------+
-             |                      |                      |
-             v                      v                      v
-       Chat + images          Lookbook cards       Reviewer page
-             |                      |                      |
-             v                      v                      v
-       ShopperAgent       Direct media only       LocalDB / SQLite
-             |               in card render
-             v                      |
-       LangGraph StateGraph         +--> detail dialog
+   Browser ── HTTPS proxy ──> FastAPI website (olive/web)      Streamlit admin.py
+                                 |                                   (internal only)
+        +------------------------+---------------------+                    |
+        |                        |                     |                    v
+   POST /api/chat (SSE)   /brands, /brands/<slug>    /map           brand_profiles,
+        |                 server-rendered pages      Leaflet        candidates, jobs
+        v                        |                                          |
+   ShopperAgent            Runtime (catalogue,  <───────── LocalDB / SQLite ┘
+        |                  index, brands)
+        v
+   LangGraph StateGraph
              |
        +-----+-----------------------------+
        |                                   |
@@ -79,39 +76,47 @@ Pinecone brands -> Reviewer enrichment -> Firecrawl -> embeddings -> products
 ### Product enrichment
 
 Product discovery is deliberately outside the customer request path. A
-reviewer starts `olive.enrich_products` from the Reviewer drawer or CLI. The
+reviewer starts `olive.enrich_products` from the admin app or CLI. The
 job reads brand URLs from Pinecone, skips brands scraped within 14 days, calls
 Firecrawl once per eligible brand, embeds normalized products, upserts
 deterministic product IDs, and updates the parent brand metadata.
 
 ## Main components
 
-### `app.py`
+### `olive/web/` (public website)
 
-The Streamlit entry point. It is responsible for:
+`app.py` builds the FastAPI app. `runtime.py` loads, once at startup, the
+profile-aware catalogue, the local vector index, Pinecone and the shared
+`ShopperAgent`, and derives the brand directory, slugs, facets, similar brands
+(nearest neighbours in the loaded index, no API call) and map points.
 
-- page configuration and two-column layout;
-- initializing cached runtime resources;
-- restoring conversation and lookbook state from `st.session_state`;
-- rendering chat history, image attachments, product cards, and website links;
-- handling the native `st.chat_input(accept_file="multiple")` attachment flow;
-- displaying product details and recently viewed pieces;
-- logging chat turns and recommendation feedback to SQLite.
+Pages are server-rendered Jinja templates (`templates/`), so brand pages are
+indexable and fast; JavaScript is used only for the chat (`static/js/chat.js`)
+and the map (`static/js/map.js`, Leaflet bundled locally).
 
-The lookbook is stored in `st.session_state.last_results`. The cached
-`ShopperAgent` is shared by every session, so it keeps search results per
-`thread_id` (`results_for(thread_id)`) rather than on the instance; one
-user's search can never appear in another user's lookbook. A new turn only
-replaces the lookbook when the agent returns catalog results, so a clarification question
-does not make the previous lookbook disappear. Each browser session receives a
-stable LangGraph `thread_id`; the graph checkpoint, rather than the UI list,
-owns the conversation history.
+`POST /api/chat` accepts a multipart message plus up to 4 photos and streams
+server-sent events: `token` (answer text), `results` (recommendation cards),
+`done` (message id for feedback) or `error` (a generic message; details are
+logged). A random, HttpOnly session cookie maps each browser to one LangGraph
+`thread_id`, so the conversation continues across messages and reloads; the
+browser keeps a text-only copy in `sessionStorage` to redraw it. The agent keeps
+search results per `thread_id`, so concurrent visitors never see each other's
+results.
 
-The `+` attachment control supports image uploads and, depending on the
-browser/device, camera capture. Uploaded images are converted to data URLs for
-Gemini image parts and are displayed in the user chat bubble. They are not
-written to SQLite or the filesystem: chat logs store only the turn's text,
-with a `[n image(s) omitted]` marker. Uploads above `MAX_UPLOAD_MB` are rejected.
+Hardening: strict Content-Security-Policy (`'self'` scripts and styles, no
+inline code), `X-Frame-Options`, `nosniff`, HSTS and `Secure` cookies in
+production, GZip, input limits (2,000 characters, 4 photos, PNG/JPEG/WebP,
+`MAX_UPLOAD_MB`), a 20-messages-per-minute limit per client IP, and the model's
+text is rendered through a small escaping Markdown renderer (no raw HTML, no
+model-supplied images). Photos are sent to the model and never stored: chat
+logs hold the text with a `[n image(s) omitted]` marker.
+
+### `admin.py` (internal admin)
+
+Password-gated Streamlit app with three tabs: **Brand profiles** (edit,
+approve, reject, publish), **Brand submissions** (customer suggestions) and
+**Operations** (product enrichment). It is bound to localhost in
+`compose.yaml` and is not meant to be exposed publicly.
 
 ### `olive/config.py`
 
@@ -195,15 +200,14 @@ structured scrape per eligible brand. Products are normalized, embedded with
 Gemini `gemini-embedding-2` (1536-dim), and upserted with deterministic IDs. Successful
 runs update the parent brand's `scraped_at` and `product_count` metadata.
 
-It can run from the CLI or the password-gated Reviewer drawer:
+It can run from the CLI or the admin app's **Operations** tab:
 
 ```bash
 python3 -m olive.enrich_products
 python3 -m olive.enrich_products --force
 ```
 
-The same operation is available behind the password-gated **Reviewer drawer**
-in `app.py`. The drawer is an explicit operational action; enrichment is not
+The admin action is explicit; enrichment is not
 run during normal app startup or customer chat.
 
 
@@ -262,7 +266,7 @@ profiles.
 ### Local retrieval
 
 `LocalVectorStore` creates a NumPy matrix for the loaded catalogue. At runtime,
-`app.py` loads the CSV plus `olive_ingest.json`, then calls
+The website runtime loads the CSV plus `olive_ingest.json`, then calls
 `load_or_build()`. The cache stores both vectors and catalogue IDs; unchanged
 catalogues reuse `data/olive_vectors.npz` without another bulk embedding call.
 When IDs change, the matrix is rebuilt and the cache is replaced. Queries are
@@ -326,7 +330,7 @@ the next startup.
 
 ## Reviewer workflow
 
-The multipage reviewer page is `pages/1_Reviewer_Admin.py`.
+The reviewer workflow lives in `admin.py`.
 
 ```text
 customer/user suggestion
@@ -341,7 +345,7 @@ SQLite candidates(status="new")
 
 The page is protected by `REVIEWER_PASSWORD`. The current reviewer workflow
 updates candidate status and notes. Product enrichment is an explicit
-operational action available from the main app's Reviewer drawer or the
+operational action available from the admin app's Operations tab or the
 `olive.enrich_products` CLI; approval itself does not block on Firecrawl or
 embedding work.
 
@@ -367,32 +371,24 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest
-streamlit run app.py
+uvicorn olive.web.app:app --reload   # website
+streamlit run admin.py                # admin
 ```
 
 ### Docker
 
-The `Dockerfile` builds a production image: it runs as a non-root user,
-sets `APP_ENV=production`, declares `/app/data` as a volume, and exposes a
-healthcheck on Streamlit's `/_stcore/health` endpoint.
+The `Dockerfile` builds one production image: non-root user,
+`APP_ENV=production`, `/app/data` volume, and a health check on `/healthz`.
+`compose.yaml` runs it twice: `web` (uvicorn, one worker, behind a TLS proxy)
+and `admin` (Streamlit, bound to localhost), sharing `./data`.
 
 ```bash
-docker build -t olive-mvp .
-docker run --env-file .env -p 8501:8501 olive-mvp
-```
-
-Mount `data/` when SQLite history, the ingestion export, or local artifacts
-need to survive container replacement:
-
-```bash
-docker run --env-file .env \
-  -v "$PWD/data:/app/data" \
-  -p 8501:8501 olive-mvp
+docker compose up -d --build
 ```
 
 For production, use a managed database and durable object storage instead of
-relying on a container filesystem. Keep API keys in deployment secrets, enable
-HTTPS and authentication, and review EU data-processing requirements for each
+relying on a container filesystem. Keep API keys in deployment secrets, serve the
+website over HTTPS only, and review EU data-processing requirements for each
 external provider.
 
 ## Known boundaries and next improvements

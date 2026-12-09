@@ -11,3 +11,12 @@ data/*.csv
 data/*.sqlite3-*
 .pytest_cache/
 .ruff_cache/
+
+# Third-party web assets: downloaded by scripts/fetch_vendor.sh
+olive/web/
+
+# Generated data and caches (rebuilt automatically)
+data/*.tmp
+data/*.tmp.*
+data/*.json.tmp
+*.log

@@ -8,7 +8,7 @@ from olive.profiles import PRODUCT_TYPES, BrandProfile
 
 
 st.set_page_config(
-    page_title="Olive · Reviewer admin",
+    page_title="Olive · Admin",
     page_icon=":material/admin_panel_settings:",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -18,7 +18,6 @@ db = LocalDB(settings.db_file)
 
 st.title("Reviewer admin", anchor=False)
 st.caption("Curate the brand profiles Olive recommends from, and review new brand submissions.")
-st.page_link("app.py", label="Back to Olive", icon=":material/arrow_back:")
 password = st.text_input(
     "Reviewer password",
     type="password",
@@ -32,7 +31,7 @@ if not settings.check_reviewer_password(password):
     st.info("Enter the configured reviewer password to continue.", icon=":material/lock:")
     st.stop()
 
-profiles_tab, submissions_tab = st.tabs(["Brand profiles", "Brand submissions"])
+profiles_tab, submissions_tab, operations_tab = st.tabs(["Brand profiles", "Brand submissions", "Operations"])
 
 with profiles_tab:
     profiles = db.list_profiles()
@@ -133,3 +132,18 @@ with submissions_tab:
             if reject.button("Reject", key=f"reject-{candidate.id}", icon=":material/close:", width="stretch"):
                 db.update_candidate(candidate.id, "rejected", notes)
                 st.rerun()
+
+with operations_tab:
+    st.subheader("Product enrichment", divider=False)
+    st.caption("Scrape products from brand websites already in Pinecone (Firecrawl) and embed them (Gemini).")
+    force = st.checkbox("Re-scrape brands updated within the last 14 days", key="enrich_force")
+    if st.button("Enrich catalogue products", type="primary", icon=":material/auto_awesome:"):
+        from olive.enrich_products import enrich_products
+
+        with st.status("Enriching products…", expanded=True) as status:
+            try:
+                st.json(enrich_products(force=force))
+                status.update(label="Catalogue enrichment complete", state="complete")
+            except Exception as exc:
+                status.update(label="Catalogue enrichment failed", state="error")
+                st.error(str(exc), icon=":material/error:")
