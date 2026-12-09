@@ -1,26 +1,26 @@
 [theme]
 base = "light"
-primaryColor = "#66752f"
-backgroundColor = "#fbfaf6"
-secondaryBackgroundColor = "#f1f2e9"
-textColor = "#20231b"
-linkColor = "#66752f"
-borderColor = "#d9ddcb"
+primaryColor = "#0e6e63"
+backgroundColor = "#f8fafc"
+secondaryBackgroundColor = "#f1f5f9"
+textColor = "#0f172a"
+linkColor = "#0e6e63"
+borderColor = "#e2e8f0"
 font = "sans serif"
-headingFont = "serif"
+headingFont = "sans serif"
 baseRadius = "medium"
 buttonRadius = "full"
 showWidgetBorder = true
 showSidebarBorder = true
 paddingTop = "2rem"
 paddingBottom = "3rem"
-chartCategoricalColors = ["#66752f", "#b66b48", "#28352d", "#c8a96a", "#8b9466"]
+chartCategoricalColors = ["#0e6e63", "#4338ca", "#e4572e", "#b45309", "#be185d"]
 
 [theme.sidebar]
-backgroundColor = "#eef0e5"
-secondaryBackgroundColor = "#e5e8d9"
-textColor = "#20231b"
-primaryColor = "#66752f"
+backgroundColor = "#e6f3f1"
+secondaryBackgroundColor = "#d5ebe7"
+textColor = "#0f172a"
+primaryColor = "#0e6e63"
 
 [server]
 headless = true
