@@ -20,8 +20,24 @@ database. It provides:
 - local SQLite storage for chat logs (text only, with retention), feedback,
   and brand candidates.
 
-See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the design; compliance notes are in
-[`compliance/`](compliance/).
+Compliance notes (GDPR, EU AI Act) are in [`compliance/`](compliance/).
+
+## Screenshots
+
+**Personal shopper:** describe what you want, or share an outfit photo, and Olive
+streams an answer while your picks fill the edit on the right.
+
+![Olive personal shopper chat](docs/screenshots/personal-shopper.png)
+
+**Brand directory:** independent labels filtered by product, style, who they
+design for and price, built from curated brand profiles.
+
+![Olive brand directory](docs/screenshots/brand-directory.png)
+
+**Map:** brands across Berlin by postcode area; solid pins are stores, hollow pins
+registered addresses.
+
+![Olive brand map](docs/screenshots/brand-map.png)
 
 ## Run locally
 

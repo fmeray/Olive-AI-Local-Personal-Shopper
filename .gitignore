@@ -20,3 +20,6 @@ data/*.tmp
 data/*.tmp.*
 data/*.json.tmp
 *.log
+
+# Personal design notes
+ARCHITECTURE.md
