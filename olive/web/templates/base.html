@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Olive · Independent Berlin fashion{% endblock %}</title>
+  <meta name="description" content="{% block description %}Olive is a personal shopper for independent Berlin fashion labels. Describe what you're looking for and get a curated edit.{% endblock %}">
+  <meta name="theme-color" content="#66752f">
+  <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/olive.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="logo" href="/" aria-label="Olive home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c3.5 3 5.5 6.6 5.5 10.2A5.5 5.5 0 0 1 12 17.7a5.5 5.5 0 0 1-5.5-5.5C6.5 8.6 8.5 5 12 2Zm0 15.7V22"/></svg>
+        <span>Olive</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Personal shopper</a>
+        <a href="/brands" {% if request.url.path.startswith('/brands') %}aria-current="page"{% endif %}>Brands</a>
+        <a href="/map" {% if request.url.path == '/map' %}aria-current="page"{% endif %}>Map</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p><strong>Olive</strong> · Independent fashion from Berlin, picked with care.</p>
+      <p class="muted">Recommendations are AI-assisted and based on brands' own websites. Photos you share are used only to answer you and are never stored. © {{ year }}</p>
+    </div>
+  </footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

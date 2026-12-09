@@ -1,0 +1,9 @@
+<a class="brand-card" href="/brands/{{ slug }}">
+  <div class="brand-card-top">
+    {% if brand.logo_url %}<img src="{{ brand.logo_url }}" alt="" loading="lazy" class="brand-logo" referrerpolicy="no-referrer">{% else %}<span class="brand-initial" aria-hidden="true">{{ brand.brand_name[:1] }}</span>{% endif %}
+    {% if brand.price_tier %}<span class="tier tier-{{ brand.price_tier }}">{{ brand.price_tier }}</span>{% endif %}
+  </div>
+  <h3>{{ brand.brand_name }}</h3>
+  <p>{{ brand.description | truncate(120) }}</p>
+  {% if brand.style_tags %}<ul class="tags">{% for tag in brand.style_tags[:3] %}<li>{{ tag }}</li>{% endfor %}</ul>{% endif %}
+</a>

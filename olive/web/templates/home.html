@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div class="container hero-inner">
+    <p class="eyebrow">Your personal shopper for Berlin</p>
+    <h1>Independent fashion,<br><em>picked for you.</em></h1>
+    <p class="lead">Tell Olive what you're looking for, the occasion or the mood, or share an outfit photo. She'll pull an edit from {{ brand_count }} independent Berlin labels.</p>
+  </div>
+</section>
+
+<section class="container shopper" aria-label="Chat with Olive">
+  <div class="chat-panel">
+    <div class="chat-log" id="chat-log" aria-live="polite">
+      <div class="msg msg-assistant">
+        <div class="bubble">Hey, I'm Olive, your shortcut to Berlin's best independent labels. What are you hunting for?</div>
+      </div>
+    </div>
+    <div class="prompt-chips" id="prompt-chips">
+      {% for prompt in prompts %}<button type="button" class="chip" data-prompt="{{ prompt }}">{{ prompt }}</button>{% endfor %}
+    </div>
+    <form class="composer" id="composer" autocomplete="off">
+      <div class="previews" id="previews" hidden></div>
+      <div class="composer-row">
+        <label class="icon-button" title="Add a photo">
+          <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          <span class="sr-only">Add a photo</span>
+        </label>
+        <textarea id="message" name="message" rows="1" maxlength="2000" placeholder="Try “linen tailoring for a gallery opening”" aria-label="Message"></textarea>
+        <button type="submit" class="send" id="send" aria-label="Send">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M13 6l6 6-6 6"/></svg>
+        </button>
+      </div>
+      <div class="composer-meta">
+        <span class="muted" id="status" role="status"></span>
+        <button type="button" class="link-button" id="reset">New conversation</button>
+      </div>
+    </form>
+  </div>
+
+  <aside class="lookbook" aria-label="Your edit">
+    <div class="lookbook-head">
+      <h2>Your edit</h2>
+      <span class="muted" id="lookbook-count"></span>
+    </div>
+    <div class="cards" id="cards">
+      <div class="empty-state">
+        <p>Your picks will appear here as Olive finds them.</p>
+      </div>
+    </div>
+  </aside>
+</section>
+
+{% if featured %}
+<section class="container featured">
+  <div class="section-head">
+    <h2>Labels to know</h2>
+    <a href="/brands">All brands →</a>
+  </div>
+  <div class="brand-grid">
+    {% for slug, brand in featured %}{% include "_brand_card.html" %}{% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', path='js/chat.js') }}" defer></script>{% endblock %}

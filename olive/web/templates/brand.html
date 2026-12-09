@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ brand.brand_name }} · Olive{% endblock %}
+{% block description %}{{ brand.description | truncate(155) }}{% endblock %}
+{% block content %}
+<article class="container brand-page">
+  <a class="back" href="/brands">← All brands</a>
+  <header class="brand-hero">
+    {% if brand.logo_url %}<img src="{{ brand.logo_url }}" alt="{{ brand.brand_name }} logo" class="brand-hero-logo" referrerpolicy="no-referrer">{% endif %}
+    <div>
+      <p class="eyebrow">{{ brand.city or 'Germany' }}{% if brand.price_tier %} · {{ brand.price_tier }}{% endif %}</p>
+      <h1>{{ brand.brand_name }}</h1>
+      {% if brand.style_tags %}<ul class="tags">{% for tag in brand.style_tags %}<li>{{ tag }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+  </header>
+  <div class="brand-body">
+    <div class="brand-main">
+      {% if brand.description %}<p class="lead">{{ brand.description }}</p>{% endif %}
+      <dl class="facts">
+        {% if brand.product_types %}<div><dt>Makes</dt><dd>{{ brand.product_types | map('replace', '_', ' ') | join(', ') }}</dd></div>{% endif %}
+        {% if brand.gender %}<div><dt>For</dt><dd>{{ brand.gender | join(', ') }}</dd></div>{% endif %}
+        {% if brand.price_range %}<div><dt>Price</dt><dd>{{ brand.price_range }}</dd></div>{% endif %}
+        {% if brand.materials %}<div><dt>Materials</dt><dd>{{ brand.materials | join(', ') }}</dd></div>{% endif %}
+        {% if brand.sustainability %}<div><dt>Sustainability</dt><dd>{{ brand.sustainability }}</dd></div>{% endif %}
+        {% if brand.store_address %}<div><dt>Store</dt><dd>{{ brand.store_address }}</dd></div>{% endif %}
+      </dl>
+      {% if not brand.profile_status %}<p class="muted note">We don't have a detailed profile for this label yet.</p>{% elif brand.profile_status == 'draft' %}<p class="muted note">Profile drafted from the brand's own website and pending review.</p>{% endif %}
+    </div>
+    <aside class="brand-side">
+      {% set shop = brand.product_url or brand.website %}
+      {% if shop %}<a class="button button-block" href="{{ shop }}" target="_blank" rel="noopener noreferrer">Visit shop ↗</a>{% endif %}
+      <a class="button button-ghost button-block" href="/?ask={{ ('Show me pieces like ' ~ brand.brand_name) | urlencode }}">Ask Olive about similar pieces</a>
+    </aside>
+  </div>
+  {% if similar %}
+  <section class="similar">
+    <h2>You might also like</h2>
+    <div class="brand-grid">{% for slug, brand in similar %}{% include "_brand_card.html" %}{% endfor %}</div>
+  </section>
+  {% endif %}
+</article>
+{% endblock %}

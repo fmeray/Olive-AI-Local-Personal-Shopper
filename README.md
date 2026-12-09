@@ -30,7 +30,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 scripts/fetch_vendor.sh                      # map library (git-ignored)
-# create .env with the variables listed under Configuration below
+cp .env.example .env                         # then fill in GEMINI_API_KEY
 uvicorn olive.web.app:app --reload          # website  → http://localhost:8000
 streamlit run admin.py                       # admin    → http://localhost:8501
 ```

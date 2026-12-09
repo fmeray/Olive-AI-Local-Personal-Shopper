@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Brands · Olive{% endblock %}
+{% block description %}Browse independent Berlin fashion labels by product, style, price and who they design for.{% endblock %}
+{% block content %}
+<section class="container page-head">
+  <h1>Berlin brands</h1>
+  <p class="lead">{{ total }} independent labels. Filter by what they make, their style and price.</p>
+</section>
+<section class="container directory">
+  <form class="filters" method="get" action="/brands">
+    <label class="field">
+      <span>Search</span>
+      <input type="search" name="q" value="{{ filters.q }}" placeholder="e.g. linen, denim, upcycled">
+    </label>
+    <label class="field">
+      <span>Product</span>
+      <select name="type">
+        <option value="">All products</option>
+        {% for value, count in facets.product_types %}<option value="{{ value }}" {% if filters.type == value %}selected{% endif %}>{{ value.replace('_', ' ') | capitalize }} ({{ count }})</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      <span>Style</span>
+      <select name="style">
+        <option value="">All styles</option>
+        {% for value, count in facets.styles %}<option value="{{ value }}" {% if filters.style == value %}selected{% endif %}>{{ value | capitalize }} ({{ count }})</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      <span>For</span>
+      <select name="gender">
+        <option value="">Everyone</option>
+        <option value="womenswear" {% if filters.gender == 'womenswear' %}selected{% endif %}>Womenswear</option>
+        <option value="menswear" {% if filters.gender == 'menswear' %}selected{% endif %}>Menswear</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Price</span>
+      <select name="tier">
+        <option value="">Any price</option>
+        {% for value, count in facets.tiers %}<option value="{{ value }}" {% if filters.tier == value %}selected{% endif %}>{{ value | capitalize }} ({{ count }})</option>{% endfor %}
+      </select>
+    </label>
+    <div class="filter-actions">
+      <button type="submit" class="button">Apply</button>
+      {% if filters.values() | select | list %}<a href="/brands" class="link-button">Clear</a>{% endif %}
+    </div>
+  </form>
+  <div>
+    <p class="muted result-count">{{ results | length }} brand{{ '' if results | length == 1 else 's' }}</p>
+    {% if results %}
+    <div class="brand-grid">
+      {% for slug, brand in results %}{% include "_brand_card.html" %}{% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state"><p>No brands match these filters. <a href="/brands">Clear filters</a> or <a href="/">ask Olive</a>.</p></div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

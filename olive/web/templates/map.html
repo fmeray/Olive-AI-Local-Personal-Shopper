@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Map · Olive{% endblock %}
+{% block description %}Independent fashion labels on a map of Berlin.{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', path='vendor/leaflet/leaflet.css') }}">{% endblock %}
+{% block content %}
+<section class="container page-head">
+  <h1>Berlin on a map</h1>
+  <p class="lead">Solid pins are stores. Hollow pins are the label's registered address, which may not be open to visitors.</p>
+</section>
+<section class="container">
+  <div id="map" class="map" role="region" aria-label="Map of brands"></div>
+  <script type="application/json" id="map-data">{{ points | tojson }}</script>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', path='vendor/leaflet/leaflet.js') }}" defer></script>
+<script src="{{ url_for('static', path='js/map.js') }}" defer></script>
+{% endblock %}

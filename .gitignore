@@ -13,7 +13,7 @@ data/*.sqlite3-*
 .ruff_cache/
 
 # Third-party web assets: downloaded by scripts/fetch_vendor.sh
-olive/web/
+olive/web/static/
 
 # Generated data and caches (rebuilt automatically)
 data/*.tmp
